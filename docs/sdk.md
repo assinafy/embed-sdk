@@ -26,12 +26,10 @@ export interface SigningEventPayloads {
     readonly document_id: string;
     readonly signer_id: string;
     readonly via: SigningVia;
+    /** Envelope sessions only: the documents completed in the frame's final step. */
+    readonly document_ids?: readonly string[];
   };
-  declined: {
-    readonly document_id: string;
-    readonly signer_id: string;
-    readonly via: SigningVia;
-  };
+  declined: SigningEventPayloads["signed"];
   resize: {
     readonly height: number;
   };
@@ -65,7 +63,7 @@ export function create(options: CreateOptions): Signing;
 
 `create` returns an unmounted instance. It does not fetch the URL. Invalid, relative, non-HTTPS or credential-bearing URLs throw `TypeError`. Only accept session URLs from your trusted backend: HTTPS validation does not identify the service on its own.
 
-`on` returns `void`, accepts multiple handlers and deduplicates the same handler function. Unknown event names or non-function handlers throw `TypeError`; registering after destruction throws `Error`. Callbacks receive exactly the typed payload above. Unknown error codes and future `via` strings remain compatible. Error messages missing from older frames are normalized to an empty string. Exceptions from one callback are rethrown asynchronously without preventing the other callbacks from receiving the current event. Handler changes during delivery apply to subsequent events.
+`on` returns `void`, accepts multiple handlers and deduplicates the same handler function. Unknown event names or non-function handlers throw `TypeError`; registering after destruction throws `Error`. Callbacks receive the validated payload above; fields the frame adds beyond it pass through unvalidated, so rely only on the typed fields. Unknown error codes and future `via` strings remain compatible. Error messages missing from older frames are normalized to an empty string. Exceptions from one callback are rethrown asynchronously without preventing the other callbacks from receiving the current event. Handler changes during delivery apply to subsequent events.
 
 `mount` returns `void`, creates an accessible titled iframe with clipboard/fullscreen permissions, 100% width and 600 px initial height. It accepts a CSS selector or an element, including an element in another browser window. Missing document/container/window, repeat mounts and mounts after destruction throw; invalid selector syntax throws the browser's `DOMException`. If insertion throws, listeners are released and mounting can be retried. Resize events apply a 200 px minimum; non-finite heights are ignored.
 
@@ -75,8 +73,12 @@ export function create(options: CreateOptions): Signing;
 
 The parent sends `{ "v": 1, "type": "assinafy:hello" }` to the session URL's exact origin. After each iframe load it sends at most 20 hellos, 500 ms apart. A valid ready/error or signing outcome stops the handshake; resize alone does not. If unanswered, the SDK emits `{ "code": "handshake_timeout", "message": "Assinafy signing iframe did not become ready." }` after 12.5 seconds, allowing time for the frame's own origin check. An error received before load suppresses a later handshake timeout.
 
-Incoming messages use `{ "v": 1, "type": "assinafy:<event>", "payload": ... }`. Both the origin and the mounted iframe's `contentWindow` must match. Invalid versions, unknown event names and malformed payloads are ignored. The frame validates the registered parent origin; API/session validation remains the server's responsibility.
+Incoming messages use `{ "v": 1, "type": "assinafy:<event>", "payload": ... }`. Both the origin and the mounted iframe's `contentWindow` must match. Invalid versions, unknown event names and malformed payloads are ignored, including a `document_ids` that is not an array of strings. The frame validates the registered parent origin; API/session validation remains the server's responsibility.
 
-`ready` can repeat on reload. `signed` and `declined` are deduplicated independently by document ID, including across reloads. Each envelope document can therefore emit its own outcome. The SDK does not decide when the entire envelope is complete. Errors require application cleanup and, where appropriate, a new session. Confirm signing outcomes on the backend.
+`ready` can repeat on reload. `signed` and `declined` are deduplicated independently by `document_id`, including across reloads.
+
+In an envelope session the frame lists every envelope document still waiting for the signer. It posts `signed` or `declined` once the signer has no document left, with `document_id` set to the session's document and `document_ids` naming the documents completed in that final step; earlier documents completed in the frame post nothing. `document_ids` is absent after a reload on the done screen and on `via: "external"` outcomes. The SDK does not track envelope completion itself: confirm every expected document on the backend.
+
+Errors require application cleanup and, where appropriate, a new session. Confirm signing outcomes on the backend.
 
 See the README for every error code and recovery action, and [backend integration](backend.md) for authentication, notifications, envelopes and contracts.

@@ -53,7 +53,7 @@ test("the built CDN SDK works across a real cross-origin iframe", { timeout: 30_
             send("assinafy:ready", { document_id: "document-id", signer_id: "signer-id" });
             send("assinafy:resize", { height: 684 });
             send("assinafy:signed", { document_id: "document-id", signer_id: "signer-id", via: "embed" });
-            send("assinafy:signed", { document_id: "attachment-id", signer_id: "signer-id", via: "external" });
+            send("assinafy:signed", { document_id: "attachment-id", signer_id: "signer-id", via: "embed", document_ids: ["attachment-id", "annex-id"] });
           });
         </script>`,
       });
@@ -70,7 +70,7 @@ test("the built CDN SDK works across a real cross-origin iframe", { timeout: 30_
     iframeHeight: document.querySelector("iframe")?.style.height,
   }));
   assert.deepEqual(result.events.map(({ name }) => name), ["resize", "ready", "resize", "signed", "signed"]);
-  assert.deepEqual(result.events.filter(({ name }) => name === "signed").map(({ payload }) => payload.via), ["embed", "external"]);
+  assert.deepEqual(result.events.filter(({ name }) => name === "signed").map(({ payload }) => payload.document_ids), [undefined, ["attachment-id", "annex-id"]]);
   assert.equal(result.iframeHeight, "684px");
 
   await page.frames()[1].evaluate(() => location.reload());

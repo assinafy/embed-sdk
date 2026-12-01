@@ -15,7 +15,7 @@ A chave de API nunca vai para o navegador. O pacote cuida do iframe; seu backend
 
 ## Antes de começar
 
-- Seu plano precisa incluir o recurso **Embed**. Sem ele, as chamadas abaixo respondem `403` com o código `PlanRestricted`. Fale com o seu gerente de conta para habilitá-lo.
+- Seu plano precisa incluir o recurso **Embed**. Sem ele, as chamadas abaixo respondem `403` com o código `PlanRestricted`. Confira em `GET /v1/accounts/{accountId}?expand=signing_features` (`Embed: true`) e fale com o seu gerente de conta para habilitá-lo.
 - Use uma **chave de API** ou bearer token de usuário no backend. **Tokens de aplicações OAuth não podem gerenciar origens nem gerar sessões Embed**, mesmo com `documents:write`. Veja [autenticação](docs/backend.md#authentication).
 - A referência completa da API está no [guia de assinatura incorporada](https://api.assinafy.com.br/v1/docs#tag/embedded-signing-guide).
 
@@ -51,7 +51,7 @@ Envie o PDF com `POST /v1/accounts/{accountId}/documents` (multipart `file`) e c
 }
 ```
 
-- Signatários incorporados usam `Email` + `["Email"]` ou `Whatsapp` + `["Whatsapp"]`, com um único canal. `DigitalCertificate` e `IdDocumentFaceMatchBasic` não são métodos incorporados. Atribuições `virtual` e `collect` são suportadas; veja [payloads e requisitos](docs/backend.md). Eles recebem o convite normal, com o código de 6 dígitos que digitam dentro do iframe.
+- Signatários incorporados usam `Email` + `["Email"]` ou `Whatsapp` + `["Whatsapp"]`, com um único canal. `DigitalCertificate` e `IdDocumentFaceMatchBasic` não são métodos incorporados. Atribuições `virtual` e `collect` são suportadas; veja [payloads e requisitos](docs/backend.md). Eles recebem o convite normal, com o código de 6 dígitos que digitam dentro do iframe. A assinatura só no seu app, sem convite (`Bypass`), é habilitada por conta (`signing_features.VerificationBypass`); nesse caso, seu app é quem identifica o signatário.
 - O convite também funciona sozinho: se o signatário concluir por ele, fora do seu app, um iframe aberto recebe `signed` com `via: "external"`.
 - Em `signing_urls`, um signatário incorporado aparece com `"url": null`. O link dele é sempre gerado no passo 3.
 
@@ -134,8 +134,8 @@ O SDK cria dentro do elemento um iframe com 100% de largura, que começa com 600
 | Evento | Payload | Quando |
 |---|---|---|
 | `ready` | `{ document_id, signer_id }` | O iframe verificou sua origem e está exibindo a tela de código ou de assinatura. Dispara de novo se o iframe recarregar |
-| `signed` | `{ document_id, signer_id, via }` | O signatário assinou. `via` é `"embed"` (no iframe) ou `"external"` (por outro canal, como o convite) |
-| `declined` | `{ document_id, signer_id, via }` | O signatário recusou, ou outra pessoa recusou o documento |
+| `signed` | `{ document_id, signer_id, via, document_ids? }` | O signatário assinou. `via` é `"embed"` (no iframe) ou `"external"` (por outro canal, como o convite). `document_ids` só vem em sessões de envelope |
+| `declined` | `{ document_id, signer_id, via, document_ids? }` | O signatário recusou, ou outra pessoa recusou o documento |
 | `resize` | `{ height }` | A altura do conteúdo mudou. O SDK já ajusta o iframe |
 | `error` | `{ code, message }` | Algo impediu a assinatura. Veja abaixo |
 
@@ -153,7 +153,7 @@ Erros são finais: chame `destroy()` e, se fizer sentido, comece de novo com uma
 | `document_unavailable` | O documento foi cancelado, recusado ou expirou, ou ainda não está pronto | Consulte o documento no backend |
 | `not_embedded` | O signatário não está marcado como incorporado | Ajuste a atribuição (passo 2) |
 | `access_closed` | O acesso do signatário foi encerrado | Consulte o documento no backend |
-| `handshake_timeout` | O iframe não respondeu em 12,5 segundos (emitido pelo SDK) | Verifique a conexão e se algo bloqueia o iframe, e tente de novo com uma nova sessão |
+| `handshake_timeout` | O iframe não respondeu em 12,5 segundos após carregar (emitido pelo SDK) | Verifique a conexão e se algo bloqueia o iframe, e tente de novo com uma nova sessão |
 
 Use `code` para decidir o que fazer. `message` é um texto descritivo e pode vir vazio. Novos códigos podem surgir: trate os desconhecidos como um erro genérico.
 
@@ -166,8 +166,8 @@ Veja os [exemplos de React, Next.js e WebView](docs/frameworks.md). Cada montage
 ```html
 <div id="assinatura"></div>
 <script
-  src="https://cdn.jsdelivr.net/npm/@assinafy/embed-sdk@1.0.2/dist/index.global.js"
-  integrity="sha384-fHEEbD029qjCN+kRU4bVjfAw5ep4t1gqyrUU5UCc4I2cD/dxM4P23FlepX3mTu4D"
+  src="https://cdn.jsdelivr.net/npm/@assinafy/embed-sdk@1.1.0/dist/index.global.js"
+  integrity="sha384-5JDRG0izh7hiLvwQqiEoAnnZwdxLOubH1yMVmeNgu48dPUv8pnHb5dBMkUV+KEMT"
   crossorigin="anonymous"
 ></script>
 ```
@@ -179,9 +179,9 @@ Use `Assinafy.create({ sessionUrl: url })` com os mesmos handlers do exemplo aci
 - **Código de 6 dígitos:** chega no convite (e-mail ou WhatsApp), não no iframe, e o iframe não tem botão de reenvio. Para reenviar, chame do backend `PUT /v1/documents/{documentId}/assignments/{assignmentId}/signers/{signerId}/resend`. O mesmo código é reenviado, e um iframe aberto continua funcionando.
 - **Mudança de e-mail ou telefone:** alterar o contato do signatário antes da verificação gera um novo código. O iframe aberto recebe `session_expired`, e você gera uma nova sessão.
 - **Recarregar o iframe:** o SDK refaz a verificação sozinho, e `ready` dispara de novo.
-- **Envelopes:** gere a sessão em um documento pendente. Mantenha o iframe após cada evento `signed`; chame `destroy()` só quando o backend confirmar todos os documentos esperados. O exemplo de documento único acima encerra na primeira assinatura.
+- **Envelopes:** gere a sessão em qualquer documento pendente do signatário; o iframe lista todos os documentos do envelope que faltam. `signed` (ou `declined`) chega quando não resta nenhum, com `document_ids` listando os documentos concluídos na última etapa. Confirme cada documento no backend.
 - **Contratos:** o acompanhamento do contrato é metadado do documento no backend e usa a mesma sessão. Veja [envelopes e contratos](docs/backend.md).
-- **Ambientes:** o SDK usa a origem da própria URL de sessão, então funciona em produção e no sandbox sem configuração.
+- **Ambientes:** o SDK usa a origem da própria URL de sessão, então funciona em qualquer ambiente da Assinafy sem configuração.
 - **Segurança:** o SDK só aceita mensagens vindas do próprio iframe e da origem da Assinafy, e recusa URLs de sessão que não sejam HTTPS.
 
 ## Referência

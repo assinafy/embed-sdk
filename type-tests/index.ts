@@ -15,12 +15,16 @@ signing.on("ready", (payload) => {
 
 signing.on("signed", (payload) => {
   const via: SigningVia = payload.via;
-  void via;
+  const documentIds: readonly string[] | undefined = payload.document_ids;
+  void [via, documentIds];
+  // @ts-expect-error Envelope document IDs are read-only.
+  payload.document_ids?.push("changed");
 });
 
 signing.on("declined", (payload) => {
   const via: SigningVia = payload.via;
-  void via;
+  const documentIds: readonly string[] | undefined = payload.document_ids;
+  void [via, documentIds];
 });
 
 signing.on("resize", (payload) => {

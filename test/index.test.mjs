@@ -194,6 +194,9 @@ test("accepts messages only from the mounted iframe and emits each outcome once 
   const message = { v: 1, type: "assinafy:signed", payload };
   fixture.dispatchMessage(messageEvent(fixture, message, { origin: "https://attacker.example" }));
   fixture.dispatchMessage(messageEvent(fixture, message, { source: {} }));
+  fixture.frame.contentWindow = null;
+  fixture.dispatchMessage(messageEvent(fixture, message, { source: null }));
+  fixture.frame.contentWindow = fixture.contentWindow;
   fixture.dispatchMessage(messageEvent(fixture, message));
   fixture.dispatchMessage(messageEvent(fixture, message));
   const otherDocument = { ...payload, document_id: "other-document-id" };
@@ -207,7 +210,35 @@ test("accepts messages only from the mounted iframe and emits each outcome once 
   signing.destroy();
 });
 
-test("accepts the live frame's origin_not_allowed, which has no message", () => {
+test("envelope outcomes carry the document_ids completed in the frame", () => {
+  const fixture = browserFixture();
+  const signing = create({ sessionUrl: SESSION_URL });
+  const signed = [];
+  const declined = [];
+  signing.on("signed", (payload) => signed.push(payload));
+  signing.on("declined", (payload) => declined.push(payload));
+  signing.mount(fixture.container);
+
+  const base = { document_id: "document-id", signer_id: "signer-id", via: "embed" };
+  const envelope = { ...base, document_ids: ["document-id", "attachment-id"] };
+  for (const type of ["assinafy:signed", "assinafy:declined"]) {
+    // The last case is a sparse array: its hole is not a string.
+    for (const document_ids of [null, "document-id", [1], ["document-id", null], [, "document-id"]]) {
+      fixture.dispatchMessage(messageEvent(fixture, { v: 1, type, payload: { ...base, document_ids } }));
+    }
+  }
+  fixture.dispatchMessage(messageEvent(fixture, { v: 1, type: "assinafy:signed", payload: envelope }));
+  // A reload on the done screen loses the frame's route state: same document, no document_ids.
+  fixture.dispatchMessage(messageEvent(fixture, { v: 1, type: "assinafy:signed", payload: { ...base, document_ids: undefined } }));
+  const declinedPayload = { ...base, document_id: "other-document-id", document_ids: [] };
+  fixture.dispatchMessage(messageEvent(fixture, { v: 1, type: "assinafy:declined", payload: declinedPayload }));
+
+  assert.deepEqual(signed, [envelope]);
+  assert.deepEqual(declined, [declinedPayload]);
+  signing.destroy();
+});
+
+test("accepts an error without a message, as older frames send it", () => {
   const fixture = browserFixture();
   const signing = create({ sessionUrl: SESSION_URL });
   const errors = [];
@@ -362,8 +393,7 @@ test("validates public inputs and mount lifecycle", () => {
   ]) {
     assert.throws(() => create({ sessionUrl }), invalidUrl, String(sessionUrl));
   }
-  create({ sessionUrl: "https://stage-main.assinafy-app.pages.dev/embed/token" }).destroy();
-  create({ sessionUrl: "https://app-sandbox.assinafy.com.br/embed/token" }).destroy();
+  create({ sessionUrl: "https://signing.example.com/embed/token" }).destroy();
   create({ sessionUrl: "https://APP.assinafy.com.br:443/embed/token" }).destroy();
   create({ sessionUrl: "https://app.assinafy.com.br:8443/embed/token" }).destroy();
 

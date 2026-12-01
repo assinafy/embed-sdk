@@ -59,7 +59,7 @@ export function SigningFrame({ onSigned, onError }: Props) {
 }
 ```
 
-`onSigned` should refresh backend state. For envelopes, keep the frame mounted until all expected documents are complete; one event only describes one document. Handle `declined` if your UI needs a separate refusal state. Destroy the instance when leaving the signing screen.
+`onSigned` should refresh backend state. In an envelope session the frame posts `signed` only after the signer finishes their envelope documents, with `document_ids` naming those completed in the final step; confirm every expected document on the backend. Handle `declined` if your UI needs a separate refusal state. Destroy the instance when leaving the signing screen.
 
 ## Other frameworks
 

@@ -19,12 +19,10 @@ export interface SigningEventPayloads {
     readonly document_id: string;
     readonly signer_id: string;
     readonly via: SigningVia;
+    /** Envelope sessions only: the documents completed in the frame's final step. */
+    readonly document_ids?: readonly string[];
   };
-  declined: {
-    readonly document_id: string;
-    readonly signer_id: string;
-    readonly via: SigningVia;
-  };
+  declined: SigningEventPayloads["signed"];
   resize: {
     readonly height: number;
   };
@@ -64,7 +62,12 @@ const VALIDATORS: {
   readonly [Name in SigningEventName]: (payload: Record<string, unknown>) => boolean;
 } = {
   ready: (p) => typeof p.document_id === "string" && typeof p.signer_id === "string",
-  signed: (p) => VALIDATORS.ready(p) && typeof p.via === "string",
+  signed: (p) =>
+    VALIDATORS.ready(p) &&
+    typeof p.via === "string" &&
+    (p.document_ids === undefined ||
+      // Spread turns holes in a sparse array into undefined, which every() would skip.
+      (Array.isArray(p.document_ids) && [...p.document_ids].every((id) => typeof id === "string"))),
   declined: (p) => VALIDATORS.signed(p),
   resize: (p) => Number.isFinite(p.height),
   // Older frames omit the descriptive message; handlers still receive a string.
@@ -236,12 +239,13 @@ class SigningClient implements Signing {
 
   readonly #onMessage = (event: MessageEvent): void => {
     if (event.origin !== this.#origin) return;
-    if (event.source !== this.#frame?.contentWindow) return;
+    const frameWindow = this.#frame?.contentWindow;
+    if (!frameWindow || event.source !== frameWindow) return;
 
     const message = parseMessage(event.data);
     if (!message) return;
 
-    // A resize can precede origin verification and must not end the handshake.
+    // Per the protocol only ready, error or an outcome ends the handshake; resize does not.
     if (message.name !== "resize") this.#stopHello();
     if (message.name === "error") this.#frameFailed = true;
 

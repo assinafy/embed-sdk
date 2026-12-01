@@ -1,6 +1,6 @@
 {
   "name": "@assinafy/embed-sdk",
-  "version": "1.0.2",
+  "version": "1.1.0",
   "description": "Framework-independent browser SDK for Assinafy embedded signing.",
   "homepage": "https://www.assinafy.com.br",
   "license": "MIT",
@@ -52,8 +52,8 @@
     "sdk"
   ],
   "devDependencies": {
-    "playwright": "1.64.1",
-    "tsup": "8.5.1",
+    "playwright": "1.65.1",
+    "tsup": "9.0.0",
     "typescript": "7.0.2"
   }
 }
