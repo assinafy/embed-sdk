@@ -1,6 +1,6 @@
 {
   "name": "@assinafy/embed-sdk",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Framework-independent browser SDK for Assinafy embedded signing.",
   "homepage": "https://www.assinafy.com.br",
   "license": "MIT",
@@ -14,7 +14,7 @@
   },
   "type": "module",
   "sideEffects": false,
-  "packageManager": "npm@12.2.2",
+  "packageManager": "npm@12.2.3",
   "publishConfig": {
     "access": "public"
   },

@@ -166,7 +166,7 @@ Veja os [exemplos de React, Next.js e WebView](docs/frameworks.md). Cada montage
 ```html
 <div id="assinatura"></div>
 <script
-  src="https://cdn.jsdelivr.net/npm/@assinafy/embed-sdk@1.1.0/dist/index.global.js"
+  src="https://cdn.jsdelivr.net/npm/@assinafy/embed-sdk@1.1.1/dist/index.global.js"
   integrity="sha384-5JDRG0izh7hiLvwQqiEoAnnZwdxLOubH1yMVmeNgu48dPUv8pnHb5dBMkUV+KEMT"
   crossorigin="anonymous"
 ></script>
