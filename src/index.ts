@@ -114,20 +114,15 @@ class SigningClient implements Signing {
   #helloTimer: number | null = null;
 
   constructor(options: CreateOptions) {
+    const sessionUrl = options?.sessionUrl;
     let url: URL | undefined;
     try {
-      url = new URL(options.sessionUrl);
+      if (typeof sessionUrl === "string") url = new URL(sessionUrl);
     } catch {
       // Unparseable input falls through to the single error below.
     }
 
-    if (
-      typeof options?.sessionUrl !== "string" ||
-      !url ||
-      url.protocol !== "https:" ||
-      url.username ||
-      url.password
-    ) {
+    if (!url || url.protocol !== "https:" || url.username || url.password) {
       throw new TypeError("sessionUrl must be an absolute HTTPS URL without credentials.");
     }
 
@@ -140,7 +135,9 @@ class SigningClient implements Signing {
     handler: (payload: SigningEventPayloads[Name]) => void,
   ): void {
     if (this.#destroyed) throw new Error("This signing instance has been destroyed.");
-    if (!Object.hasOwn(this.#handlers, event)) throw new TypeError(`Unsupported event "${event}".`);
+    if (typeof event !== "string" || !Object.hasOwn(this.#handlers, event)) {
+      throw new TypeError(`Unsupported event "${event}".`);
+    }
     if (typeof handler !== "function") throw new TypeError("handler must be a function.");
     this.#handlers[event].add(handler as (payload: unknown) => void);
   }
@@ -180,10 +177,7 @@ class SigningClient implements Signing {
     try {
       container.appendChild(frame);
     } catch (error) {
-      hostWindow.removeEventListener("message", this.#onMessage);
-      frame.removeEventListener("load", this.#startHello);
-      this.#frame = null;
-      this.#hostWindow = null;
+      this.#detachFrame();
       throw error;
     }
   }
@@ -191,19 +185,23 @@ class SigningClient implements Signing {
   destroy(): void {
     if (this.#destroyed) return;
 
+    this.#destroyed = true;
+    this.#detachFrame();
+    for (const handlers of Object.values(this.#handlers)) handlers.clear();
+  }
+
+  #detachFrame(): void {
     this.#stopHello();
     this.#hostWindow?.removeEventListener("message", this.#onMessage);
     this.#frame?.removeEventListener("load", this.#startHello);
     this.#frame?.remove();
     this.#frame = null;
     this.#hostWindow = null;
-    for (const handlers of Object.values(this.#handlers)) handlers.clear();
-    this.#destroyed = true;
   }
 
   readonly #startHello = (): void => {
     // Frame errors are terminal and can arrive before load: nothing would answer a hello.
-    if (this.#destroyed || this.#frameFailed) return;
+    if (!this.#frame || this.#frameFailed) return;
 
     this.#stopHello();
     let attempts = 0;

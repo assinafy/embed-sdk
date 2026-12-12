@@ -150,7 +150,7 @@ Erros são finais: chame `destroy()` e, se fizer sentido, comece de novo com uma
 | `session_expired` | A URL expirou ou já foi usada, ou o e-mail ou telefone do signatário mudou | Gere uma nova sessão (passo 3) e crie uma nova instância |
 | `origin_not_allowed` | A origem da página não está registrada | Registre a origem exata, com a porta, se houver (passo 1) |
 | `already_signed` | O signatário já assinou | Mostre o estado final |
-| `document_unavailable` | O documento foi cancelado, recusado ou expirou, ou ainda não está pronto | Consulte o documento no backend |
+| `document_unavailable` | O documento foi cancelado, recusado, expirou ou ainda não está pronto, ou houve falha na troca da sessão | Verifique o status do documento e a conexão antes de pedir uma nova sessão |
 | `not_embedded` | O signatário não está marcado como incorporado | Ajuste a atribuição (passo 2) |
 | `access_closed` | O acesso do signatário foi encerrado | Consulte o documento no backend |
 | `handshake_timeout` | O iframe não respondeu em 12,5 segundos após carregar (emitido pelo SDK) | Verifique a conexão e se algo bloqueia o iframe, e tente de novo com uma nova sessão |
@@ -166,8 +166,8 @@ Veja os [exemplos de React, Next.js e WebView](docs/frameworks.md). Cada montage
 ```html
 <div id="assinatura"></div>
 <script
-  src="https://cdn.jsdelivr.net/npm/@assinafy/embed-sdk@1.1.2/dist/index.global.js"
-  integrity="sha384-5JDRG0izh7hiLvwQqiEoAnnZwdxLOubH1yMVmeNgu48dPUv8pnHb5dBMkUV+KEMT"
+  src="https://cdn.jsdelivr.net/npm/@assinafy/embed-sdk@1.1.3/dist/index.global.js"
+  integrity="sha384-cer8wqbafMaWSOBPzja3VTs2TiFHdCrJwoVd3V5YLrApeEn2Io//jNDh43ixvdOc"
   crossorigin="anonymous"
 ></script>
 ```
@@ -190,7 +190,7 @@ Use `Assinafy.create({ sessionUrl: url })` com os mesmos handlers do exemplo aci
 
 **`signing.on(evento, handler)`** registra um handler, e você pode registrar vários por evento. Se um handler lançar um erro, os outros continuam sendo chamados, e o erro é relançado de forma assíncrona para o seu monitoramento capturá-lo.
 
-**`signing.mount(alvo)`** retorna `void` e insere o iframe em um seletor CSS ou `HTMLElement`, uma vez por instância. Se a inserção falhar, libera os listeners e permite tentar novamente.
+**`signing.mount(alvo)`** retorna `void` e insere o iframe em um seletor CSS ou `HTMLElement`, uma vez por instância. Se a inserção falhar, o SDK remove o iframe, os listeners e os timers. Use uma nova sessão se o iframe começou a carregar.
 
 **`signing.destroy()`** remove o iframe, os listeners, os timers e os handlers. Pode ser chamado mais de uma vez. Uma instância destruída não pode ser reutilizada.
 

@@ -150,7 +150,7 @@ Errors are final: call `destroy()` and, if it makes sense, start again with a ne
 | `session_expired` | The URL expired or was already used, or the signer's e-mail or phone changed | Create a new session (step 3) and a new instance |
 | `origin_not_allowed` | The page's origin is not registered | Register the exact origin, including the port if any (step 1) |
 | `already_signed` | The signer already signed | Show the final state |
-| `document_unavailable` | The document was cancelled, declined, or expired, or is not ready yet | Check the document on your backend |
+| `document_unavailable` | The document was cancelled, declined, expired or is still processing, or the session exchange failed | Check document status and connectivity before requesting a fresh session |
 | `not_embedded` | The signer is not marked as embedded | Fix the assignment (step 2) |
 | `access_closed` | The signer's access was closed | Check the document on your backend |
 | `handshake_timeout` | The iframe did not answer within 12.5 seconds of loading (emitted by the SDK) | Check the connection and whether something blocks the iframe, then try again with a new session |
@@ -166,8 +166,8 @@ See the [React, Next.js and WebView examples](docs/frameworks.md). Each mount ne
 ```html
 <div id="signing"></div>
 <script
-  src="https://cdn.jsdelivr.net/npm/@assinafy/embed-sdk@1.1.2/dist/index.global.js"
-  integrity="sha384-5JDRG0izh7hiLvwQqiEoAnnZwdxLOubH1yMVmeNgu48dPUv8pnHb5dBMkUV+KEMT"
+  src="https://cdn.jsdelivr.net/npm/@assinafy/embed-sdk@1.1.3/dist/index.global.js"
+  integrity="sha384-cer8wqbafMaWSOBPzja3VTs2TiFHdCrJwoVd3V5YLrApeEn2Io//jNDh43ixvdOc"
   crossorigin="anonymous"
 ></script>
 ```
@@ -190,7 +190,7 @@ Use `Assinafy.create({ sessionUrl: url })` with the handlers above. `integrity` 
 
 **`signing.on(event, handler)`** registers a handler; you can register several per event. If a handler throws, the others are still called, and the error is rethrown asynchronously so your error reporting sees it.
 
-**`signing.mount(target)`** returns `void` and inserts the iframe into a CSS selector or `HTMLElement`, once per instance. Failed insertion releases listeners and permits retrying.
+**`signing.mount(target)`** returns `void` and inserts the iframe into a CSS selector or `HTMLElement`, once per instance. If insertion throws, the SDK removes the frame, listeners and timers. Use a fresh session if the frame began loading.
 
 **`signing.destroy()`** removes the iframe, listeners, timers, and handlers. It is safe to call more than once. A destroyed instance cannot be reused.
 

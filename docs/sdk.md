@@ -61,11 +61,13 @@ export interface Signing {
 export function create(options: CreateOptions): Signing;
 ```
 
-`create` returns an unmounted instance. It does not fetch the URL. Invalid, relative, non-HTTPS or credential-bearing URLs throw `TypeError`. Only accept session URLs from your trusted backend: HTTPS validation does not identify the service on its own.
+`create` reads `sessionUrl` once and returns an unmounted instance without fetching the URL. Missing, non-string, invalid, relative, non-HTTPS or credential-bearing URLs throw `TypeError`. Accept URLs only from your trusted backend. HTTPS validation alone cannot identify the service.
 
 `on` returns `void`, accepts multiple handlers and deduplicates the same handler function. Unknown event names or non-function handlers throw `TypeError`; registering after destruction throws `Error`. Callbacks receive the validated payload above; fields the frame adds beyond it pass through unvalidated, so rely only on the typed fields. Unknown error codes and future `via` strings remain compatible. Error messages missing from older frames are normalized to an empty string. Exceptions from one callback are rethrown asynchronously without preventing the other callbacks from receiving the current event. Handler changes during delivery apply to subsequent events.
 
-`mount` returns `void`, creates an accessible titled iframe with clipboard/fullscreen permissions, 100% width and 600 px initial height. It accepts a CSS selector or an element, including an element in another browser window. Missing document/container/window, repeat mounts and mounts after destruction throw; invalid selector syntax throws the browser's `DOMException`. If insertion throws, listeners are released and mounting can be retried. Resize events apply a 200 px minimum; non-finite heights are ignored.
+`mount` returns `void` and creates a titled iframe with clipboard/fullscreen permissions, 100% width and 600 px initial height. It accepts a CSS selector or an element, including one in another browser window. Missing document/container/window, repeat mounts and mounts after destruction throw `Error`. Invalid selector syntax throws the browser's `DOMException`. Resize events apply a 200 px minimum. Non-finite heights are ignored.
+
+If insertion throws, the SDK removes the frame, listeners and handshake timer and rethrows the original exception. You can retry with the same handlers if the frame never loaded. If loading may have consumed the URL, destroy the instance and get a new session.
 
 `destroy` returns `void`. It removes the frame, load/message listeners, timers and handlers; repeated calls are harmless. Create another instance with a fresh URL to restart.
 

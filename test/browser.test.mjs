@@ -51,9 +51,10 @@ test("the built CDN SDK works across a real cross-origin iframe", { timeout: 30_
               return;
             }
             send("assinafy:ready", { document_id: "document-id", signer_id: "signer-id" });
-            send("assinafy:resize", { height: 684 });
             send("assinafy:signed", { document_id: "document-id", signer_id: "signer-id", via: "embed" });
             send("assinafy:signed", { document_id: "attachment-id", signer_id: "signer-id", via: "embed", document_ids: ["attachment-id", "annex-id"] });
+            send("assinafy:declined", { document_id: "other-id", signer_id: "signer-id", via: "external" });
+            send("assinafy:resize", { height: 684 });
           });
         </script>`,
       });
@@ -63,19 +64,25 @@ test("the built CDN SDK works across a real cross-origin iframe", { timeout: 30_
   });
 
   await page.goto(`${PARENT_ORIGIN}/`);
-  await page.waitForFunction(() => window.events.filter(({ name }) => name === "signed").length === 2);
+  // The final resize arrives after every outcome, including duplicates on reload.
+  const waitForOutcomes = (loads) => page.waitForFunction((count) =>
+    window.events.filter(({ name, payload }) => name === "resize" && payload.height === 684).length === count,
+    loads,
+  );
+  await waitForOutcomes(1);
 
   const result = await page.evaluate(() => ({
     events: window.events,
     iframeHeight: document.querySelector("iframe")?.style.height,
   }));
-  assert.deepEqual(result.events.map(({ name }) => name), ["resize", "ready", "resize", "signed", "signed"]);
+  assert.deepEqual(result.events.map(({ name }) => name), ["resize", "ready", "signed", "signed", "declined", "resize"]);
   assert.deepEqual(result.events.filter(({ name }) => name === "signed").map(({ payload }) => payload.document_ids), [undefined, ["attachment-id", "annex-id"]]);
   assert.equal(result.iframeHeight, "684px");
 
   await page.frames()[1].evaluate(() => location.reload());
-  await page.waitForFunction(() => window.events.filter(({ name }) => name === "ready").length === 2);
-  assert.equal(await page.evaluate(() => window.events.filter(({ name }) => name === "signed").length), 2);
+  await waitForOutcomes(2);
+  const afterReload = await page.evaluate(() => window.events.map(({ name }) => name));
+  assert.deepEqual(afterReload.slice(result.events.length), ["resize", "ready", "resize"]);
 
   await page.evaluate(() => window.signing.destroy());
   assert.equal(await page.locator("iframe").count(), 0);

@@ -196,6 +196,7 @@ test("accepts messages only from the mounted iframe and emits each outcome once 
   fixture.dispatchMessage(messageEvent(fixture, message, { source: {} }));
   fixture.frame.contentWindow = null;
   fixture.dispatchMessage(messageEvent(fixture, message, { source: null }));
+  assert.deepEqual(signed, []);
   fixture.frame.contentWindow = fixture.contentWindow;
   fixture.dispatchMessage(messageEvent(fixture, message));
   fixture.dispatchMessage(messageEvent(fixture, message));
@@ -303,9 +304,14 @@ test("a failed mount releases listeners and permits a retry", () => {
   const fixture = browserFixture();
   const signing = create({ sessionUrl: SESSION_URL });
   const append = fixture.container.appendChild;
-  fixture.container.appendChild = () => { throw new Error("Cannot append"); };
+  fixture.container.appendChild = function (frame) {
+    append.call(this, frame);
+    fixture.emitLoad();
+    throw new Error("Cannot append");
+  };
   assert.throws(() => signing.mount(fixture.container), /Cannot append/);
   assert.equal(fixture.windowListeners.size, 0);
+  assert.equal(fixture.frame.removed, true);
   fixture.emitLoad();
   assert.equal(fixture.intervals.size, 0);
   fixture.container.appendChild = append;
@@ -399,6 +405,7 @@ test("validates public inputs and mount lifecycle", () => {
 
   const signing = create({ sessionUrl: SESSION_URL });
   assert.throws(() => signing.on("unknown", () => {}), /Unsupported event/);
+  assert.throws(() => signing.on(["ready"], () => {}), TypeError);
   assert.throws(() => signing.on("signed", null), /handler must be a function/);
   assert.throws(() => signing.mount(null), /browser document/);
   assert.throws(() => signing.mount("#signing-container"), /browser document/);
@@ -423,6 +430,18 @@ test("validates public inputs and mount lifecycle", () => {
   const detachedSigning = create({ sessionUrl: SESSION_URL });
   assert.throws(() => detachedSigning.mount(detached.container), /not attached/);
   detachedSigning.destroy();
+});
+
+test("reads a session URL from the options only once", () => {
+  let reads = 0;
+  const signing = create({
+    get sessionUrl() {
+      reads++;
+      return SESSION_URL;
+    },
+  });
+  assert.equal(reads, 1);
+  signing.destroy();
 });
 
 test("the CDN bundle exposes Assinafy.create", async () => {
