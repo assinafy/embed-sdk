@@ -38,6 +38,15 @@ test("the built CDN SDK works across a real cross-origin iframe", { timeout: 30_
       await route.fulfill({ contentType: "application/javascript", body: bundle });
       return;
     }
+    if (url === `${FRAME_ORIGIN}/embed/expired`) {
+      await route.fulfill({
+        contentType: "text/html",
+        body: `<!doctype html><script>
+          parent.postMessage({ v: 1, type: "assinafy:error", payload: { code: "session_expired" } }, "*");
+        </script>`,
+      });
+      return;
+    }
     if (url === `${FRAME_ORIGIN}/embed/token`) {
       await route.fulfill({
         contentType: "text/html",
@@ -52,7 +61,11 @@ test("the built CDN SDK works across a real cross-origin iframe", { timeout: 30_
             }
             send("assinafy:ready", { document_id: "document-id", signer_id: "signer-id" });
             send("assinafy:signed", { document_id: "document-id", signer_id: "signer-id", via: "embed" });
-            send("assinafy:signed", { document_id: "attachment-id", signer_id: "signer-id", via: "embed", document_ids: ["attachment-id", "annex-id"] });
+            const envelope = { document_id: "attachment-id", signer_id: "signer-id", via: "embed" };
+            if (performance.getEntriesByType("navigation")[0].type !== "reload") {
+              envelope.document_ids = ["attachment-id", "annex-id"];
+            }
+            send("assinafy:signed", envelope);
             send("assinafy:declined", { document_id: "other-id", signer_id: "signer-id", via: "external" });
             send("assinafy:resize", { height: 684 });
           });
@@ -78,6 +91,18 @@ test("the built CDN SDK works across a real cross-origin iframe", { timeout: 30_
   assert.deepEqual(result.events.map(({ name }) => name), ["resize", "ready", "signed", "signed", "declined", "resize"]);
   assert.deepEqual(result.events.filter(({ name }) => name === "signed").map(({ payload }) => payload.document_ids), [undefined, ["attachment-id", "annex-id"]]);
   assert.equal(result.iframeHeight, "684px");
+
+  // An error from a second signing frame at the same origin belongs only to that instance.
+  await page.evaluate((sessionUrl) => {
+    const other = Assinafy.create({ sessionUrl });
+    other.on("error", ({ code }) => {
+      window.otherError = code;
+      other.destroy();
+    });
+    other.mount(document.body);
+  }, `${FRAME_ORIGIN}/embed/expired`);
+  await page.waitForFunction(() => window.otherError === "session_expired");
+  assert.equal(await page.locator("iframe").count(), 1);
 
   await page.frames()[1].evaluate(() => location.reload());
   await waitForOutcomes(2);

@@ -8,7 +8,7 @@ Mostre a tela de assinatura da Assinafy dentro do seu próprio app, em um iframe
 
 1. Seu **backend** pede à API da Assinafy uma URL de sessão de uso único, válida por 5 minutos.
 2. Seu **frontend** recebe só essa URL e a entrega ao SDK, que exibe a assinatura em um iframe.
-3. O SDK avisa sua página com eventos: `ready`, `signed`, `declined` e `error`.
+3. O SDK avisa sua página com eventos: `ready`, `signed`, `declined`, `resize` e `error`.
 4. Seu **backend** confirma o resultado por webhook antes de liberar qualquer coisa.
 
 A chave de API nunca vai para o navegador. O pacote cuida do iframe; seu backend gerencia documentos, atribuições, envelopes, contratos e notificações. Veja [requisições e respostas do backend](docs/backend.md).
@@ -27,7 +27,7 @@ Faça isso uma vez para cada origem. A Assinafy só exibe a assinatura dentro de
 curl -X POST "https://api.assinafy.com.br/v1/accounts/{accountId}/embed-origins" \
   -H "X-Api-Key: $ASSINAFY_API_KEY" \
   -H "Content-Type: application/json" \
-  -d '{"origin": "https://app.suaempresa.com.br"}'
+  -d '{"origin": "https://app.example.com"}'
 ```
 
 - A origem é exatamente `https://host[:porta]`, sem caminho, query ou curinga. `http` só é aceito para `localhost` e `127.0.0.1`, para o desenvolvimento local.
@@ -53,7 +53,8 @@ Envie o PDF com `POST /v1/accounts/{accountId}/documents` (multipart `file`) e c
 
 - Signatários incorporados usam `Email` + `["Email"]` ou `Whatsapp` + `["Whatsapp"]`, com um único canal. `DigitalCertificate` e `IdDocumentFaceMatchBasic` não são métodos incorporados. Atribuições `virtual` e `collect` são suportadas; veja [payloads e requisitos](docs/backend.md). Eles recebem o convite normal, com o código de 6 dígitos que digitam dentro do iframe. A assinatura só no seu app, sem convite (`Bypass`), é habilitada por conta (`signing_features.VerificationBypass`); nesse caso, seu app é quem identifica o signatário.
 - O convite também funciona sozinho: se o signatário concluir por ele, fora do seu app, um iframe aberto recebe `signed` com `via: "external"`.
-- Em `signing_urls`, um signatário incorporado aparece com `"url": null`. O link dele é sempre gerado no passo 3.
+- Em `signing_urls`, um signatário incorporado aparece com `"url": null`. Guarde o ID da atribuição em `data.id` para o passo 3. Para um envelope, leia `data.assignment.id` em `GET /v1/documents/{documentId}`.
+- Se a criação retornar `429 FreePlanEmailLimit`, aguarde o intervalo de `Retry-After` antes de tentar novamente. Nenhuma atribuição ou envelope foi criado.
 
 ## Passo 3: gere uma sessão no backend a cada exibição
 
@@ -68,11 +69,12 @@ export async function criarSessaoDeAssinatura(documentId: string, assignmentId: 
   );
   if (!response.ok) throw new Error(`A Assinafy respondeu ${response.status}`);
   const { data } = await response.json();
-  return data.url as string; // de uso único, válida por 5 minutos (data.expires_at)
+  if (typeof data?.url !== "string" || !data.url) throw new Error("URL de assinatura ausente");
+  return { url: data.url }; // de uso único, válida por 5 minutos (data.expires_at)
 }
 ```
 
-Exponha essa função por uma rota autenticada do seu app, por exemplo `POST /api/signing-session`. Antes de gerar a sessão, confirme que o usuário logado é mesmo esse signatário.
+Exponha essa função por uma rota autenticada do seu app, por exemplo `POST /api/signing-session`. Obtenha os IDs no servidor e verifique se o usuário autenticado pode assinar esse documento como esse signatário. Retorne o objeto JSON `{ "url": "..." }` com `Cache-Control: no-store`.
 
 - Cada URL funciona **uma única vez** e expira em **5 minutos**. Gere uma nova sempre que exibir o iframe, inclusive depois de recarregar a página. Nunca a guarde nem a reutilize.
 - O limite é de 30 sessões por signatário por hora.
@@ -111,11 +113,11 @@ signing.on("ready", () => {
 });
 signing.on("signed", ({ document_id }) => {
   signing.destroy();
-  mostrarSucesso(document_id); // confirme no backend antes de liberar algo (passo 5)
+  atualizarStatusDoDocumento(document_id); // consulte o resultado confirmado pelo backend (passo 5)
 });
-signing.on("declined", () => {
+signing.on("declined", ({ document_id }) => {
   signing.destroy();
-  mostrarRecusa();
+  atualizarStatusDoDocumento(document_id);
 });
 signing.on("error", ({ code, message }) => {
   signing.destroy();
@@ -127,7 +129,7 @@ signing.mount("#assinatura"); // seletor CSS ou elemento HTML
 
 O SDK cria dentro do elemento um iframe com 100% de largura, que começa com 600 px de altura e acompanha a altura do conteúdo (mínimo de 200 px). Chame `destroy()` quando o fluxo terminar ou quando o usuário sair da tela: ele remove o iframe, os listeners e os timers.
 
-**Passo 5: confirme o resultado no backend.** Os eventos do navegador são sinais para a interface. O signatário pode fechar a aba, perder a conexão ou concluir pelo convite. Antes de liberar qualquer coisa no seu sistema, confirme o status pelos webhooks da Assinafy ou consultando o documento pela API.
+**Passo 5: confirme o resultado no backend.** Os eventos do navegador são sinais para a interface. O signatário pode fechar a aba, perder a conexão ou concluir pelo convite. Em `atualizarStatusDoDocumento`, peça ao backend que confirme a atribuição, o signatário e o status de cada documento esperado. [Confira a conclusão](docs/backend.md#confirm-completion) antes de mostrar sucesso ou liberar o acesso.
 
 ## Eventos
 
@@ -166,7 +168,7 @@ Veja os [exemplos de React, Next.js e WebView](docs/frameworks.md). Cada montage
 ```html
 <div id="assinatura"></div>
 <script
-  src="https://cdn.jsdelivr.net/npm/@assinafy/embed-sdk@1.1.3/dist/index.global.js"
+  src="https://cdn.jsdelivr.net/npm/@assinafy/embed-sdk@1.1.4/dist/index.global.js"
   integrity="sha384-cer8wqbafMaWSOBPzja3VTs2TiFHdCrJwoVd3V5YLrApeEn2Io//jNDh43ixvdOc"
   crossorigin="anonymous"
 ></script>

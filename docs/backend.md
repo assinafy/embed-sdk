@@ -26,12 +26,26 @@ grant_type=authorization_code&code=CODE&redirect_uri=https%3A%2F%2Fapp.example.c
 Public applications omit `client_secret`. A successful response is a plain object, without the usual `data` wrapper:
 
 ```json
-{"access_token":"ACCESS_TOKEN","token_type":"Bearer","expires_in":3600,"scope":"documents:read documents:write offline_access openid","refresh_token":"REFRESH_TOKEN","id_token":"ID_TOKEN"}
+{"access_token":"ACCESS_TOKEN","token_type":"Bearer","expires_in":3600,"scope":"documents:read documents:write openid","refresh_token":"REFRESH_TOKEN","id_token":"ID_TOKEN"}
 ```
 
-`refresh_token` exists only with `offline_access`; `id_token` only with `openid`. Token errors are `{ "error": "...", "error_description": "..." }` (`invalid_grant`, `invalid_client`, `invalid_target`, `unsupported_grant_type`). The access token lasts one hour and belongs to the single workspace returned by `GET /v1/accounts`. Send it only as `Authorization: Bearer`; inspect the granted scopes. A `403` with `WWW-Authenticate: Bearer error="insufficient_scope"` names the scope to request on reconnection.
+`refresh_token` exists only with `offline_access`; `id_token` only with `openid`. The returned scope omits `offline_access`. Validate the ID token signature, issuer, audience and expiry with an OpenID Connect library before using its subject. Token errors are `{ "error": "...", "error_description": "..." }` (`invalid_grant`, `invalid_client`, `invalid_target`, `unsupported_grant_type`). The access token lasts one hour and belongs to the single workspace returned by `GET /v1/accounts`. Send it only as `Authorization: Bearer`; inspect the granted scopes. For `403 InsufficientScope`, read the missing scope from `WWW-Authenticate` or the response message and reconnect with the required permission. Request `account:read` for the workspace profile and signing features.
 
-Refresh with `grant_type=refresh_token`, `refresh_token`, `client_id` and, for confidential apps, `client_secret` at the same endpoint; a refresh may repeat the original `resource` but never change it. Serialize refreshes and atomically save the rotated refresh token, valid for 30 days; replaying an old one revokes the connection. Revoke on disconnect with `POST /v1/oauth/revoke` using form fields `token`, `client_id` and the confidential client secret; it always answers `200`.
+On expiry, send this form to the same token endpoint. The optional `resource` must match the original value. Omit `client_secret` for public clients on both refresh and revocation.
+
+```text
+grant_type=refresh_token&refresh_token=REFRESH_TOKEN&client_id=CLIENT_ID&client_secret=CLIENT_SECRET
+```
+
+The response uses the token shape above. Serialize refreshes per connection and atomically save the new refresh token, valid for 30 days. Reusing the previous token revokes the connection. If refresh fails with `invalid_grant`, ask the user to reconnect.
+
+On disconnect, send the current refresh token to `POST /v1/oauth/revoke` as form data to end the authorization. If no refresh token exists, send the access token.
+
+```text
+token=REFRESH_TOKEN&client_id=CLIENT_ID&client_secret=CLIENT_SECRET
+```
+
+Authenticated requests return `200` with `{"status":200,"message":"","data":[]}` even for an unknown or revoked token. Failed client authentication returns `401` with `{"error":"invalid_client","error_description":"Client authentication failed."}`.
 
 **OAuth application tokens cannot manage embed origins or mint embed sessions.** `documents:write` does not lift that restriction. An OAuth-only marketplace integration must use the supported external invitation flow; embedded signing requires an authorized backend API key or user bearer token. This browser SDK does not authenticate to the API or change its authorization rules.
 
@@ -39,17 +53,23 @@ Refresh with `grant_type=refresh_token`, `refresh_token`, `client_id` and, for c
 
 Ordinary JSON responses use `{ "status": 200, "message": "", "data": ... }`. Examples labeled `data` omit that wrapper. The [OpenAPI document](https://api.assinafy.com.br/v1/docs/openapi.json) defines the request bodies, response schemas and optional expansions by path and HTTP method.
 
-Check the HTTP status before reading `data`. Errors can include `code` and `errors: [{ field, code, message }]`. Branch on codes, since messages are localized. Respect `Retry-After` on `429`. A `429 FreePlanEmailLimit` refusal creates no assignment or envelope and sends no invitations. After a timeout, read the resource first or reuse its supported idempotency key.
+Check the HTTP status before reading `data`. Errors can include `code` and `errors: [{ field, code, message }]`. Branch on codes, since messages are localized. Respect `Retry-After` on `429`. A `429 FreePlanEmailLimit` refusal creates no assignment or envelope and sends no invitations. If the invitation count exceeds the entire daily allowance, creation can return `429` without a code. Reduce the number of recipients in that case.
+
+```json
+{"status":429,"data":null,"message":"The free plan has reached its daily signer email limit. Try again in 3 hours.","code":"FreePlanEmailLimit"}
+```
+
+After a timeout, read the resource first or reuse its supported idempotency key.
 
 ## 0. Check the entitlement
 
 `GET /v1/accounts/{accountId}?expand=signing_features` (OAuth: `account:read`) reports what the workspace's subscription includes:
 
 ```json
-{"status":200,"message":"","data":{"resource":"account","id":"ACCOUNT_ID","name":"Example","primary_color":null,"secondary_color":null,"notification_sender_type":"User","roles":["owner"],"is_delete_allowed":true,"created_at":"2026-11-24T12:00:00Z","limits":{"webhook_endpoints":1},"signing_features":{"Embed":true,"WhatsappNotification":true,"DigitalCertificate":false,"VerificationIdDocumentFaceMatchBasic":false,"VerificationBypass":false}}}
+{"status":200,"message":"","data":{"resource":"account","id":"ACCOUNT_ID","name":"Example","primary_color":null,"secondary_color":null,"notification_sender_type":"User","require_mfa":false,"roles":["owner"],"is_delete_allowed":true,"created_at":"2026-11-24T12:00:00Z","limits":{"webhook_endpoints":1},"signing_features":{"Embed":true,"WhatsappNotification":true,"DigitalCertificate":false,"VerificationIdDocumentFaceMatchBasic":false,"Teams":false,"VerificationBypass":false}}}
 ```
 
-With `Embed: false`, the embed origin endpoints, `"embedded": true` on a signer and session minting answer `403 PlanRestricted`. `true` is not a promise: credits and assignment rules still apply.
+`require_mfa` governs member logins. It does not change signer verification. With `Embed: false`, the embed origin endpoints, `"embedded": true` on a signer and session minting answer `403 PlanRestricted`. `true` is not a promise: credits and assignment rules still apply.
 
 ## 1. Register an origin
 
@@ -100,7 +120,7 @@ Response
 {"status":200,"message":"","data":{"resource":"signer","id":"SIGNER_ID","full_name":"Example Signer","email":"signer@example.com","whatsapp_phone_number":"+5511999999999","government_id":null,"has_accepted_terms":false,"language":null}}
 ```
 
-`full_name` is required. Supply `email` for Email verification and `whatsapp_phone_number` (E.164) for WhatsApp. An undeliverable email returns `400 InvalidEmail`. Save `data.id`. For an existing contact, search with `GET /v1/accounts/{accountId}/signers?search=signer%40example.com` and select the exact match in the returned array. List entries can omit `resource`.
+`full_name` is required. Supply `email` for Email verification and `whatsapp_phone_number` (E.164) for WhatsApp. An undeliverable email returns `400 InvalidEmail`. Save `data.id`. For an existing contact, search with `GET /v1/accounts/{accountId}/signers?search=signer%40example.com&page=1&per-page=20`. Check the exact address and contact ID before using a result. The `data` array contains signer objects like the one above, which can omit `resource`. Page through results as needed (up to 50 per page).
 
 ## 3. Create an assignment
 
@@ -138,7 +158,7 @@ Save `data.id` as `assignmentId`. Read-only members may receive no `signing_urls
 
 Optional creation fields include `message`, `copy_receiver_ids` (contact IDs for signed copies), `reminder` and `expires_at`. Send an ISO 8601 deadline with a time zone at least an hour ahead. The response lists copy recipients in `copy_receivers`.
 
-Send one channel in `notification_methods`. Two return `400`. An empty array or omitted field infers the channel from verification. When both fields are absent, the default is Email for both. Supply a compatible contact address for the chosen channel, including for external methods.
+Send one channel in `notification_methods`. Two return `400`. An empty array or omitted field infers the channel from verification. When only the channel is supplied, the API infers the matching verification method. When both fields are absent, the default is Email for both. Supply a compatible contact address for the chosen channel, including for external methods.
 
 | Verification | Notification | Embedded | Additional requirements |
 |---|---|---|---|
@@ -154,9 +174,11 @@ The public method enums omit the account-specific `Bypass` option. Use it only w
 {"status":200,"message":"","data":{"documents":1,"credits":0,"needs_extra_document":false,"extra_document_cost":0,"total_credits":0,"breakdown":[],"document_balance":5,"credit_balance":10,"has_sufficient_resources":true,"blocking_reason":null,"message":null}}
 ```
 
-Estimates send nothing. They can succeed even when creation would reject the signing order or exceed the daily email limit. Check `has_sufficient_resources` and `blocking_reason`. Pass `total_credits` as `max_total_credits` at creation to cap spending. A higher price returns `409 CreditCeilingExceeded`.
+Estimates send nothing. They can succeed even when creation would reject the signing order, duplicate contacts or reminder schedule, or exceed the daily email limit. Check `has_sufficient_resources` and `blocking_reason`. Pass `total_credits` as `max_total_credits` at creation to cap spending. A higher price returns `409 CreditCeilingExceeded`.
 
-For placed fields, select field definitions from `GET /v1/accounts/{accountId}/fields`, read page IDs from the prepared document, and send:
+### Placed fields and signing order
+
+Use `GET /v1/accounts/{accountId}/fields?include_standard=true` to include the built-in `signature`, `initial` and `signatureDate` fields. The response is an array of field definitions in `data`, with the same keys as `items[].field` above. Use each selected field's `id` and the prepared document's page IDs.
 
 ```json
 {"method":"collect","signers":[{"id":"SIGNER_ID","verification_method":"Email","notification_methods":["Email"],"embedded":true}],"entries":[{"page_id":"PAGE_ID","fields":[{"signer_id":"SIGNER_ID","field_id":"FIELD_ID","display_settings":{"left":72,"top":72,"width":240,"height":80,"fontSize":22}}]}]}
@@ -171,6 +193,16 @@ For example, to invite a witness after the first signer finishes and enable week
 ```
 
 Signers sharing a step sign in parallel. The response follows the same assignment shape, with `notified: false` for waiting signers. With `collect`, each item also identifies the page, field and display settings. Read the capacities separately via `GET /v1/documents/{documentId}/signer-capacities`. Its `data` is `[{"signer_id":"SIGNER_ID","sign_as":"Sign"},{"signer_id":"WITNESS_ID","sign_as":"Witness"}]`. A capacity labels the certificate and leaves verification unchanged.
+
+### One person signing in two capacities
+
+On a standalone assignment, use the same exact ID twice with distinct `sign_as` values and identical verification, notification, step and embed settings.
+
+```json
+{"method":"virtual","signers":[{"id":"SIGNER_ID","sign_as":"Party","embedded":true},{"id":"SIGNER_ID","sign_as":"LegalRepresentative","embedded":true}]}
+```
+
+The signer receives one invitation, verifies once and signs once. The assignment has one signer and two virtual items. The capacities endpoint returns `[{"signer_id":"SIGNER_ID","sign_as":"Party"},{"signer_id":"SIGNER_ID","sign_as":"LegalRepresentative"}]` in `data`. With `collect`, set `sign_as` on each of that person's fields and place at least one per capacity. Other duplicate contacts return `400`. Envelopes take each signer once, with one capacity across all their documents.
 
 ## 4. Mint and mount
 
@@ -192,7 +224,7 @@ Prepare each document to `metadata_ready` without an assignment, then `POST /v1/
 {"name":"Example agreement and attachment","signers":[{"id":"SIGNER_ID","verification_method":"Email","notification_methods":["Email"],"embedded":true}],"documents":[{"id":"DOCUMENT_1","method":"virtual","signer_ids":["SIGNER_ID"]},{"id":"DOCUMENT_2","method":"virtual","signer_ids":["SIGNER_ID"]}]}
 ```
 
-Send a unique `Idempotency-Key` per envelope. Reuse it for retries only. The key stays reserved in the workspace even if a later request body differs. A retry returns the original envelope or `409 IdempotencyKeyInUse` while creation is in progress. Estimate first with `POST /v1/accounts/{accountId}/envelopes/estimate-cost` and the same JSON body. Creation accepts `max_total_credits`. Each document can also take its own `expires_at` and `copy_receiver_ids`.
+Send a unique `Idempotency-Key` per envelope. Reuse it for retries only. The key is case-sensitive and scoped to the workspace. A different body with the same key still refers to the first creation. After deletion the original envelope can no longer be retrieved with the key. A retry returns the original envelope or `409 IdempotencyKeyInUse` while creation is in progress. Estimate first with `POST /v1/accounts/{accountId}/envelopes/estimate-cost` and the same JSON body. Creation accepts `max_total_credits`. Each document can also take its own `expires_at` and `copy_receiver_ids`.
 
 Example `data` from creation or `GET /v1/accounts/{accountId}/envelopes/{envelopeId}`
 
@@ -219,21 +251,30 @@ Example `data` from creation or `GET /v1/accounts/{accountId}/envelopes/{envelop
 
 Each document has its own assignment, certificate and final status. Read `data.assignment.id` from `GET /v1/documents/{documentId}`. The envelope groups document statuses in `counts`, which is null when no documents remain. It has no single signing status.
 
+List with `GET /v1/accounts/{accountId}/envelopes?page=1&per-page=20`. The `data` array contains envelopes with only the thumbnail URL under each document's `artifacts`. Read the individual envelope for available downloads. To resolve membership from a document, use `GET /v1/documents/{documentId}?expand=envelope` for `"envelope":{"id":"ENVELOPE_ID","name":"Example agreement and attachment"}` or `?expand=envelope_id` for `"envelope_id":"ENVELOPE_ID"`. Either field is null without a current envelope.
+
 Mint on any document still waiting for this signer. The frame lists every envelope document they still have to sign, and one invitation code verifies them across the envelope. The frame posts `signed` or `declined` once the signer has no document left: `document_id` is the session's document and `document_ids` lists the documents completed in that final step. Earlier documents completed in the frame post nothing, and an outcome detected outside the frame carries no `document_ids`. Confirm every expected document on the backend before closing the iframe or unlocking anything.
 
-Envelopes allow 20 documents at a time, 60 over their lifetime and 20 signers (three distinct signers by default on the free plan). Every signer must appear on a document. Omit sequential `step`. For `collect`, supply `entries` and matching `signer_ids`. An external certificate signer signs alone on each virtual document and incurs a charge on each. Identity checks and initial notifications are priced once per signer across the envelope.
+Creation requires the Envelopes feature (`403 PlanRestricted`) and counts as one document for billing. Envelopes allow 20 documents at a time, 60 over their lifetime and 20 signers (three distinct signers by default on the free plan). Every signer must appear on a document. Omit sequential `step`. For `collect`, supply `entries` and matching `signer_ids`. An external certificate signer signs alone on each virtual document and incurs a charge on each. Identity checks and initial notifications are priced once per signer across the envelope.
 
 Use the envelope path above as the base for these operations.
 
 | Method and suffix | Request body | Result |
 |---|---|---|
-| `PATCH` | `{"name":"Revised agreement","document_ids":["DOCUMENT_2","DOCUMENT_1"]}` | Updated envelope. For reordering, include every document exactly once. |
+| `PATCH` | `{"name":"Revised agreement","message":"Please review both files.","document_ids":["DOCUMENT_2","DOCUMENT_1"]}` | Updated envelope. Send only changed fields. Reordering requires every document exactly once. No new invitation is sent. |
+| `PUT /team` | `{"team_id":"TEAM_ID"}` | Updated envelope and team placement for its documents. Owners can send `null` for the team ID to remove it. |
 | `POST /documents` | `{"id":"DOCUMENT_3","method":"virtual","signer_ids":["SIGNER_ID"]}` | Updated envelope. Selected existing signers keep their embed settings and receive another invitation. |
 | `DELETE /documents/{documentId}` | None | Updated envelope. The service cancels the removed open document and sends notices. |
 | `GET /activities` | None | Array of document activities with `document_id` and `document_name`. |
 | `GET /download/original` | None | ZIP of originals in envelope order. Other artifacts include only available files. |
 | `PUT /cancel` | None | One result per document, e.g. `{"id":"DOCUMENT_1","status":"rejected_by_user","cancelled":true}`. Repeating leaves closed documents alone. |
 | `DELETE` | None | `[]` after closure, otherwise `409 EnvelopeOpen`. Documents remain available separately. |
+
+Example activity `data` for `GET /activities`. The payload depends on the event. The document endpoint `GET /v1/documents/{documentId}/activities` omits the two envelope-specific document fields.
+
+```json
+[{"id":4,"event":"document_uploaded","message":"Document uploaded.","payload":[],"origin":null,"created_at":"2026-11-24T12:00:00Z","document_id":"DOCUMENT_1","document_name":"agreement.pdf"}]
+```
 
 ## Contracts
 
@@ -249,9 +290,11 @@ Response:
 {"status":200,"message":"","data":{"resource":"document_contract","document_id":"DOCUMENT_ID","status":"draft","counterparty_name":"Example Company","counterparty_taxpayer_id":null,"value":1200,"currency":"BRL","start_date":"2026-11-24","end_date":"2027-11-24","auto_renew":false,"renewal_term_months":null,"notice_period_days":null,"term":1,"owner_id":null,"metadata":null,"external_references":[],"created_at":"2026-11-24T12:00:00Z","updated_at":"2026-11-24T12:00:00Z"}}
 ```
 
-`GET` on the same path returns the same terms plus `amendments`, or `404 NoContractTerms` for an untracked document. Send the returned `updated_at` on subsequent writes to detect concurrent changes (`409 ContractChanged`). Omitted attributes stay unchanged. Clear nullable attributes with `null`. Sending `external_references` replaces that entire list.
+`GET` on the same path returns the same terms plus `amendments`, or `404 NoContractTerms` for an untracked document. List with `GET /v1/accounts/{accountId}/contracts?page=1&per-page=20` for an array of root contracts in `data`, most recently updated first. Add `expand=document` for the associated document on each result.
 
-Renew with `POST .../contract/renew` and `{"term":1}` (the current term) or `{"end_date":"2028-11-24"}`. Terminate with `POST .../contract/terminate` and `{"reason":"Agreement ended"}`. Both accept `updated_at` and return the root contract shape above. Renewal increments `term` and moves `end_date` forward. Termination sets `status` to `terminated` and stops lifecycle alerts.
+Send the returned `updated_at` on subsequent writes to detect concurrent changes (`409 ContractChanged`). The API compares timestamps to the second. Omit this field on creation. For a pending amendment use the link's timestamp. Omitted attributes stay unchanged. Clear nullable attributes with `null`. Sending `external_references` replaces that entire list.
+
+Renew with `POST .../contract/renew` and `{"term":1}` (the current term) or `{"end_date":"2028-11-24"}`. Terminate with `POST .../contract/terminate` and `{"reason":"Agreement ended"}`. Both accept `updated_at` and return the root contract shape above. Renewal increments `term` and moves `end_date` forward by `renewal_term_months` (default 12) or to the later date supplied. A repeated request with the previous term returns `400`, or `409` with a stale timestamp. Termination sets `status` to `terminated` and stops lifecycle alerts.
 
 To amend a contract, use the **amending document's** contract path with `PUT` and `{"parent_document_id":"DOCUMENT_ID","relation_type":"amendment","value":1250}`. Example response `data`
 
@@ -265,7 +308,7 @@ To amend a contract, use the **amending document's** contract path with `PUT` an
 }
 ```
 
-Check `resource` before reading the result. The change applies on certification. Read `GET .../contract/related` from any family member to retrieve root terms with the amendment array. See the [Contracts reference](https://api.assinafy.com.br/v1/docs#tag/contracts) for renewal and termination instruments.
+Check `resource` before reading the result. The change applies on certification. Read `GET .../contract/related` from any family member to retrieve root terms with the amendment array. Use the same link request and response for `relation_type: "renewal"` (changes to `end_date` and `value`) or `"termination"` (only `end_date`). While pending, send `{"parent_document_id":null}` to unlink. Applied changes are read-only. Check `status` and `apply_error` before using the updated terms.
 
 ## Notifications and completion
 
@@ -287,7 +330,7 @@ To see rendered WhatsApp content, use `GET /v1/documents/{documentId}/assignment
 
 Set `reminder` to `"daily"` or `"weekly"` when creating an assignment or envelope. Omit it or use `null` to disable scheduling. Invalid values return `400`. The free plan returns `403 PlanRestricted` for either schedule. Envelope estimates exclude future reminder charges.
 
-Only Email recipients qualify. Up to five automatic reminders per signer go out on weekdays between 09:00 and 18:00 São Paulo time. The interval starts at the invitation or most recent reminder, including a manual one. Signing, closure, expiration, permanent bounces and spam reports stop reminders. Each envelope reminder groups the signer's pending documents, including later additions.
+Only Email recipients qualify. Up to five automatic reminders per signer go out on weekdays between 09:00 and 18:00 São Paulo time. The interval starts at the invitation or most recent reminder, including a manual one. Signing, closure or expiration ends the schedule. A permanent bounce or spam report pauses reminders until a later email succeeds. Each envelope reminder groups the signer's pending documents, including later additions.
 
 The signer can opt out via the link in a reminder. The signer-facing `PUT /v1/signers/stop-reminders` uses that link's signer authorization, takes no body and returns `{"status":200,"message":"","data":[]}`. It covers the whole envelope and leaves manual reminders and deadline notices enabled.
 
@@ -298,7 +341,7 @@ The signer can opt out via the link in a reminder. The signer-facing `PUT /v1/si
 - Both resend the existing code and share the reminder limits across an envelope and its documents. Changing the contact before verification invalidates an open session. On `session_expired`, mint a fresh session.
 - Invitations also work outside the iframe. An open frame can report `signed` with `via: "external"`.
 
-Both reminder estimates take no body and return `data` like `{"total":0,"breakdown":[],"credit_balance":10,"has_sufficient_credits":true}`. Check the reminder response's `is_sent` and then consult notification history for delivery. Document responses carry `{"is_sent":true,"document_id":"DOCUMENT_ID","signer_id":"SIGNER_ID"}`. Envelope responses carry `{"is_sent":true,"envelope_id":"ENVELOPE_ID","signer_id":"SIGNER_ID"}`.
+A closed envelope returns `409 EnvelopeClosed` on resend. Both reminder estimates take no body and return `data` like `{"total":0,"breakdown":[],"credit_balance":10,"has_sufficient_credits":true}`. Check the reminder response's `is_sent` and then consult notification history for delivery. Document responses carry `{"is_sent":true,"document_id":"DOCUMENT_ID","signer_id":"SIGNER_ID"}`. Envelope responses carry `{"is_sent":true,"envelope_id":"ENVELOPE_ID","signer_id":"SIGNER_ID"}`.
 
 ### Workspace alerts
 
@@ -317,8 +360,14 @@ Read `GET /v1/accounts/{accountId}/notification-policy` for member alerts. Owner
 }
 ```
 
-Disabled events suppress member alerts across channels, except the mandatory identity review email. Personal email preferences live at `/v1/users/self/notification-preferences`. Third-party OAuth applications cannot access either setting. Configure signer invitations on each assignment or envelope.
+Disabled events suppress member alerts across channels, except the mandatory identity review email. Third-party OAuth applications cannot access workspace policy or personal preferences.
+
+For personal email preferences use `GET /v1/users/self/notification-preferences` or send a partial `PUT` to the same path, for example `{"ContractRenewed":false}`. Changes apply across that user's workspaces. Both return all 13 preferences in `data`.
+
+```json
+{"DocumentCompleted":true,"SignerDeclined":true,"DocumentCancelled":true,"DocumentAboutToExpire":true,"DocumentExpired":true,"DocumentExpirationReset":true,"DocumentProcessingFailed":true,"TemplateProcessingFailed":true,"SignerWhatsappFailed":true,"ContractRenewalNotice":true,"ContractExpiring":true,"ContractExpired":true,"ContractRenewed":false}
+```
 
 ### Confirm completion
 
-Verify webhook authenticity using the API's webhook signing contract and handle duplicate deliveries idempotently. Reconcile with `GET /v1/documents/{documentId}` for each expected document. Match the assignment and signer IDs, check the signer's `completed` flag and wait for `status: "certificated"` if the workflow needs a certified file. A signer can close the browser before an event reaches your application. Contract business status, signer completion and document certification are distinct states.
+Verify webhook authenticity using the API's webhook signing contract and handle duplicate deliveries idempotently. Use `signer_signed_document` to trigger a status refresh. A signer who finishes from a verified Assinafy account can complete an Email request without a `signer_email_verified` event. Reconcile with `GET /v1/documents/{documentId}` for each expected document. Match the assignment and signer IDs, check the signer's `completed` flag and wait for `status: "certificated"` if the workflow needs a certified file. A signer can close the browser before an event reaches your application. Contract business status, signer completion and document certification are distinct states.

@@ -8,7 +8,7 @@ Show Assinafy's signing screen inside your own app, in an iframe, so your signer
 
 1. Your **backend** asks the Assinafy API for a one-use session URL, valid for 5 minutes.
 2. Your **frontend** receives only that URL and hands it to the SDK, which shows the signing screen in an iframe.
-3. The SDK notifies your page with events: `ready`, `signed`, `declined`, and `error`.
+3. The SDK notifies your page with events: `ready`, `signed`, `declined`, `resize`, and `error`.
 4. Your **backend** confirms the outcome through a webhook before unlocking anything.
 
 The API key never reaches the browser. This package handles the iframe; your backend manages documents, assignments, envelopes, contracts and notifications. See [backend requests and responses](docs/backend.md).
@@ -27,7 +27,7 @@ Do this once for each origin. Assinafy only shows the signing screen inside page
 curl -X POST "https://api.assinafy.com.br/v1/accounts/{accountId}/embed-origins" \
   -H "X-Api-Key: $ASSINAFY_API_KEY" \
   -H "Content-Type: application/json" \
-  -d '{"origin": "https://app.yourcompany.com"}'
+  -d '{"origin": "https://app.example.com"}'
 ```
 
 - An origin is exactly `https://host[:port]`, with no path, query, or wildcard. `http` is accepted only for `localhost` and `127.0.0.1`, for local development.
@@ -53,7 +53,8 @@ Upload a PDF with `POST /v1/accounts/{accountId}/documents` (multipart `file`) a
 
 - Embedded signers use `Email` + `["Email"]` or `Whatsapp` + `["Whatsapp"]`, exactly one notification channel. `DigitalCertificate` and `IdDocumentFaceMatchBasic` are not embedded methods. Both `virtual` and `collect` assignments are supported; see [payloads and requirements](docs/backend.md). They receive the normal invitation, which carries the 6-digit code they type in the iframe. Signing only inside your app, with no invitation (`Bypass`), is enabled per account (`signing_features.VerificationBypass`); your app then identifies the signer.
 - The invitation also works on its own: if the signer finishes from it, outside your app, an open iframe receives `signed` with `via: "external"`.
-- In `signing_urls`, an embedded signer has `"url": null`. Their link is always created in step 3.
+- In `signing_urls`, an embedded signer has `"url": null`. Save the assignment ID from `data.id` for step 3. For an envelope, read `data.assignment.id` from `GET /v1/documents/{documentId}`.
+- If creation returns `429 FreePlanEmailLimit`, wait for `Retry-After` before retrying. No assignment or envelope was created.
 
 ## Step 3: create a session on your backend every time you show the frame
 
@@ -68,11 +69,12 @@ export async function createSigningSession(documentId: string, assignmentId: str
   );
   if (!response.ok) throw new Error(`Assinafy answered ${response.status}`);
   const { data } = await response.json();
-  return data.url as string; // one use, valid for 5 minutes (data.expires_at)
+  if (typeof data?.url !== "string" || !data.url) throw new Error("Missing signing URL");
+  return { url: data.url }; // one use, valid for 5 minutes (data.expires_at)
 }
 ```
 
-Expose this function through an authenticated route in your app, for example `POST /api/signing-session`. Before creating the session, confirm that the signed-in user really is that signer.
+Expose this function through an authenticated route in your app, for example `POST /api/signing-session`. Resolve the IDs on your server and authorize the signed-in user for this document and signer. Return the JSON object `{ "url": "..." }` with `Cache-Control: no-store`.
 
 - Each URL works **once** and expires after **5 minutes**. Create a new one every time you show the iframe, including after a page reload. Never store or reuse it.
 - The limit is 30 sessions per signer per hour.
@@ -111,11 +113,11 @@ signing.on("ready", () => {
 });
 signing.on("signed", ({ document_id }) => {
   signing.destroy();
-  showSuccess(document_id); // confirm on your backend before unlocking anything (step 5)
+  refreshDocumentStatus(document_id); // read the confirmed result from your backend (step 5)
 });
-signing.on("declined", () => {
+signing.on("declined", ({ document_id }) => {
   signing.destroy();
-  showDeclined();
+  refreshDocumentStatus(document_id);
 });
 signing.on("error", ({ code, message }) => {
   signing.destroy();
@@ -127,7 +129,7 @@ signing.mount("#signing"); // CSS selector or HTML element
 
 The SDK creates a full-width iframe inside the element. It starts 600 px high and follows the content's height (200 px minimum). Call `destroy()` when the flow ends or the user leaves the screen: it removes the iframe, listeners, and timers.
 
-**Step 5: confirm the outcome on your backend.** Browser events are UI signals. The signer can close the tab, lose connection, or finish from the invitation. Before unlocking anything in your system, confirm the status through Assinafy webhooks or by reading the document from the API.
+**Step 5: confirm the outcome on your backend.** Browser events are UI signals. The signer can close the tab, lose connection, or finish from the invitation. In `refreshDocumentStatus`, ask your backend to confirm the assignment, signer and status for every expected document. [Check completion](docs/backend.md#confirm-completion) before showing success or granting access.
 
 ## Events
 
@@ -166,7 +168,7 @@ See the [React, Next.js and WebView examples](docs/frameworks.md). Each mount ne
 ```html
 <div id="signing"></div>
 <script
-  src="https://cdn.jsdelivr.net/npm/@assinafy/embed-sdk@1.1.3/dist/index.global.js"
+  src="https://cdn.jsdelivr.net/npm/@assinafy/embed-sdk@1.1.4/dist/index.global.js"
   integrity="sha384-cer8wqbafMaWSOBPzja3VTs2TiFHdCrJwoVd3V5YLrApeEn2Io//jNDh43ixvdOc"
   crossorigin="anonymous"
 ></script>
