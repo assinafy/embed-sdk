@@ -67,7 +67,7 @@ export function create(options: CreateOptions): Signing;
 
 `mount` returns `void` and creates a titled iframe with clipboard/fullscreen permissions, 100% width and 600 px initial height. It accepts a CSS selector or an element, including one in another browser window. Missing document/container/window, repeat mounts and mounts after destruction throw `Error`. Invalid selector syntax throws the browser's `DOMException`. Resize events apply a 200 px minimum. Non-finite heights are ignored.
 
-If insertion throws, the SDK removes the frame, listeners and handshake timer and rethrows the original exception. You can retry with the same handlers if the frame never loaded. If loading may have consumed the URL, destroy the instance and get a new session.
+If insertion throws, the SDK removes the frame, listeners and handshake timer, resets the frame error state and rethrows the original exception. You can retry with the same handlers if the frame never loaded. If loading may have consumed the URL, destroy the instance and get a new session.
 
 `destroy` returns `void`. It removes the frame, load/message listeners, timers and handlers; repeated calls are harmless. Create another instance with a fresh URL to restart.
 
@@ -77,9 +77,11 @@ The parent sends `{ "v": 1, "type": "assinafy:hello" }` to the session URL's exa
 
 Incoming messages use `{ "v": 1, "type": "assinafy:<event>", "payload": ... }`. Both the origin and the mounted iframe's `contentWindow` must match. Invalid versions, unknown event names and malformed payloads are ignored, including a `document_ids` that is not an array of strings. The frame validates the registered parent origin; API/session validation remains the server's responsibility.
 
-`ready` can repeat on reload. `signed` and `declined` are deduplicated independently by `document_id`, including across reloads.
+`ready` confirms that the frame accepted the parent origin. Document loading and signer verification can still be pending. `ready` can repeat on reload. `signed` and `declined` are deduplicated independently by `document_id`, including across reloads.
 
-In an envelope session the frame lists every envelope document still waiting for the signer. It posts `signed` or `declined` once the signer has no document left, with `document_id` set to the session's document and `document_ids` naming the documents completed in that final step; earlier documents completed in the frame post nothing. `document_ids` is absent after a reload on the done screen and on `via: "external"` outcomes. The SDK does not track envelope completion itself: confirm every expected document on the backend.
+In an [envelope session](backend.md#envelopes) the frame loads the list of documents still waiting for the signer after the handshake. It posts `signed` or `declined` once the signer has no document left, with `document_id` set to the session's document and `document_ids` naming the documents completed in that final step; earlier documents completed in the frame post nothing. `document_ids` is absent after a reload on the done screen and on `via: "external"` outcomes. The SDK does not track envelope completion itself: confirm every expected document on the backend.
+
+The frame supplies `via` on both outcomes. A status update can report `"external"` even if the signer just submitted a signature in the frame. Use the backend record to confirm what happened.
 
 Errors require application cleanup and, where appropriate, a new session. Confirm signing outcomes on the backend.
 

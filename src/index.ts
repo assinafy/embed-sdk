@@ -196,6 +196,7 @@ class SigningClient implements Signing {
     this.#frame?.removeEventListener("load", this.#startHello);
     this.#frame?.remove();
     this.#frame = null;
+    this.#frameFailed = false;
     this.#hostWindow = null;
   }
 

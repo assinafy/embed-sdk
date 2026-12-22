@@ -9,7 +9,7 @@ Show Assinafy's signing screen inside your own app, in an iframe, so your signer
 1. Your **backend** asks the Assinafy API for a one-use session URL, valid for 5 minutes.
 2. Your **frontend** receives only that URL and hands it to the SDK, which shows the signing screen in an iframe.
 3. The SDK notifies your page with events: `ready`, `signed`, `declined`, `resize`, and `error`.
-4. Your **backend** confirms the outcome through a webhook before unlocking anything.
+4. Your **backend** confirms the outcome by reading the document or processing a verified webhook before granting access.
 
 The API key never reaches the browser. This package handles the iframe; your backend manages documents, assignments, envelopes, contracts and notifications. See [backend requests and responses](docs/backend.md).
 
@@ -35,7 +35,7 @@ curl -X POST "https://api.assinafy.com.br/v1/accounts/{accountId}/embed-origins"
 
 ## Step 2: mark the signer as embedded
 
-Upload a PDF with `POST /v1/accounts/{accountId}/documents` (multipart `file`) and create or select a signer with `/v1/accounts/{accountId}/signers`. Then `POST /v1/documents/{documentId}/assignments`; set `"embedded": true` on each signer who will sign inside your app:
+Upload a PDF with `POST /v1/accounts/{accountId}/documents` (multipart `file`) and create or select a signer with `/v1/accounts/{accountId}/signers`. For a standalone document, use `POST /v1/documents/{documentId}/assignments` and set `"embedded": true` on each signer who will sign inside your app:
 
 ```json
 {
@@ -55,6 +55,8 @@ Upload a PDF with `POST /v1/accounts/{accountId}/documents` (multipart `file`) a
 - The invitation also works on its own: if the signer finishes from it, outside your app, an open iframe receives `signed` with `via: "external"`.
 - In `signing_urls`, an embedded signer has `"url": null`. Save the assignment ID from `data.id` for step 3. For an envelope, read `data.assignment.id` from `GET /v1/documents/{documentId}`.
 - If creation returns `429 FreePlanEmailLimit`, wait for `Retry-After` before retrying. No assignment or envelope was created.
+
+For a [multi-document envelope](docs/backend.md#envelopes), wait for `metadata_ready` on every PDF. Create the envelope with `POST /v1/accounts/{accountId}/envelopes` and a unique `Idempotency-Key`. This creates each assignment. To [track contract terms](docs/backend.md#contracts), use `PUT /v1/accounts/{accountId}/documents/{documentId}/contract` on the relevant document. Confirm any required approvals and the active signing step before requesting a session.
 
 ## Step 3: create a session on your backend every time you show the frame
 
@@ -109,7 +111,7 @@ const { url } = await response.json();
 const signing = create({ sessionUrl: url });
 
 signing.on("ready", () => {
-  // The iframe verified your origin and is showing the signing screen.
+  // The iframe verified your origin.
 });
 signing.on("signed", ({ document_id }) => {
   signing.destroy();
@@ -135,8 +137,8 @@ The SDK creates a full-width iframe inside the element. It starts 600 px high an
 
 | Event | Payload | When |
 |---|---|---|
-| `ready` | `{ document_id, signer_id }` | The iframe verified your origin and shows the code or signing screen. Fires again if the iframe reloads |
-| `signed` | `{ document_id, signer_id, via, document_ids? }` | The signer signed. `via` is `"embed"` (in the iframe) or `"external"` (elsewhere, such as from the invitation). `document_ids` comes only with envelope sessions |
+| `ready` | `{ document_id, signer_id }` | The frame verified your origin. Document loading can continue. Fires again if the iframe reloads |
+| `signed` | `{ document_id, signer_id, via, document_ids? }` | The frame reports completion directly (`"embed"`) or detects it on a status refresh (`"external"`). `document_ids` comes only with envelope sessions |
 | `declined` | `{ document_id, signer_id, via, document_ids? }` | The signer declined, or someone else declined the document |
 | `resize` | `{ height }` | The content height changed. The SDK already resizes the iframe |
 | `error` | `{ code, message }` | Something stopped the signing. See below |
@@ -168,8 +170,8 @@ See the [React, Next.js and WebView examples](docs/frameworks.md). Each mount ne
 ```html
 <div id="signing"></div>
 <script
-  src="https://cdn.jsdelivr.net/npm/@assinafy/embed-sdk@1.1.4/dist/index.global.js"
-  integrity="sha384-cer8wqbafMaWSOBPzja3VTs2TiFHdCrJwoVd3V5YLrApeEn2Io//jNDh43ixvdOc"
+  src="https://cdn.jsdelivr.net/npm/@assinafy/embed-sdk@1.1.5/dist/index.global.js"
+  integrity="sha384-2HFZdRfNVUBd2bB+RsM8Z3DkhMYJ5WInwOYIKxIQgy92I8jFjWl7cyIxnLDRC4vX"
   crossorigin="anonymous"
 ></script>
 ```
@@ -181,9 +183,9 @@ Use `Assinafy.create({ sessionUrl: url })` with the handlers above. `integrity` 
 - **6-digit code:** it arrives in the invitation (e-mail or WhatsApp), not in the iframe, and the iframe has no resend button. To resend it, call `PUT /v1/documents/{documentId}/assignments/{assignmentId}/signers/{signerId}/resend` from your backend. The same code is resent, so an open iframe keeps working.
 - **E-mail or phone changes:** changing the signer's contact before they verify issues a new code. The open iframe receives `session_expired`, and you create a new session.
 - **Iframe reloads:** the SDK runs the handshake again by itself, and `ready` fires again.
-- **Envelopes:** create the session on any document still waiting for the signer; the iframe lists every envelope document they have left. `signed` (or `declined`) arrives once none is left, with `document_ids` listing the documents completed in the final step. Confirm each document on the backend.
+- **Envelopes:** create the session on any document still waiting for the signer. The list of pending documents loads after `ready`. With `Bypass`, the frame can stay on the preparation screen. The frame sends `signed` or `declined` when none remain. When present, `document_ids` lists the documents completed in the final step. Confirm each document on the backend.
 - **Contracts:** contract tracking is backend metadata on the document and uses the same signing session. See [envelopes and contracts](docs/backend.md).
-- **Environments:** the SDK takes the origin from the session URL itself, so it works in any Assinafy environment with no configuration.
+- **Session URL:** the SDK derives the expected origin from the URL. Accept the URL only from your authenticated backend.
 - **Security:** the SDK accepts messages only from its own iframe and the Assinafy origin, and refuses session URLs that are not HTTPS.
 
 ## Reference
@@ -198,4 +200,4 @@ Use `Assinafy.create({ sessionUrl: url })` with the handlers above. `integrity` 
 
 Exported types: `Signing`, `CreateOptions`, `SigningEventName`, `SigningEventPayloads`, `AssinafyErrorCode`, and `SigningVia`. The package ships ESM, a browser bundle that exposes `window.Assinafy`, and TypeScript declarations.
 
-[Contributing](CONTRIBUTING.md) · [MIT](LICENSE)
+[SDK reference](docs/sdk.md) · [Contributing](CONTRIBUTING.md) · [MIT](LICENSE)

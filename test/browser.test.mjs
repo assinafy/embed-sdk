@@ -66,6 +66,7 @@ test("the built CDN SDK works across a real cross-origin iframe", { timeout: 30_
               envelope.document_ids = ["attachment-id", "annex-id"];
             }
             send("assinafy:signed", envelope);
+            send("assinafy:declined", { ...envelope, document_id: "declined-id" });
             send("assinafy:declined", { document_id: "other-id", signer_id: "signer-id", via: "external" });
             send("assinafy:resize", { height: 684 });
           });
@@ -88,8 +89,13 @@ test("the built CDN SDK works across a real cross-origin iframe", { timeout: 30_
     events: window.events,
     iframeHeight: document.querySelector("iframe")?.style.height,
   }));
-  assert.deepEqual(result.events.map(({ name }) => name), ["resize", "ready", "signed", "signed", "declined", "resize"]);
-  assert.deepEqual(result.events.filter(({ name }) => name === "signed").map(({ payload }) => payload.document_ids), [undefined, ["attachment-id", "annex-id"]]);
+  assert.deepEqual(result.events.map(({ name }) => name), [
+    "resize", "ready", "signed", "signed", "declined", "declined", "resize",
+  ]);
+  const ids = ["attachment-id", "annex-id"];
+  assert.deepEqual(result.events.slice(2, 6).map(({ payload }) => payload.document_ids), [
+    undefined, ids, ids, undefined,
+  ]);
   assert.equal(result.iframeHeight, "684px");
 
   // An error from a second signing frame at the same origin belongs only to that instance.

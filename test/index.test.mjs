@@ -300,7 +300,7 @@ test("resize cannot complete the handshake before ready", () => {
   signing.destroy();
 });
 
-test("a failed mount releases listeners and permits a retry", () => {
+test("a failed mount releases listeners and its active timer", () => {
   const fixture = browserFixture();
   const signing = create({ sessionUrl: SESSION_URL });
   const append = fixture.container.appendChild;
@@ -314,10 +314,33 @@ test("a failed mount releases listeners and permits a retry", () => {
   assert.equal(fixture.frame.removed, true);
   fixture.emitLoad();
   assert.equal(fixture.intervals.size, 0);
+  signing.destroy();
+});
+
+test("an error during failed insertion does not suppress the next mount's handshake", () => {
+  const fixture = browserFixture();
+  const signing = create({ sessionUrl: SESSION_URL });
+  const ready = [];
+  signing.on("ready", (payload) => ready.push(payload));
+  const append = fixture.container.appendChild;
+  fixture.container.appendChild = function (frame) {
+    append.call(this, frame);
+    fixture.dispatchMessage(messageEvent(fixture, {
+      v: 1,
+      type: "assinafy:error",
+      payload: { code: "document_unavailable" },
+    }));
+    throw new Error("Cannot append");
+  };
+  assert.throws(() => signing.mount(fixture.container), /Cannot append/);
   fixture.container.appendChild = append;
   signing.mount(fixture.container);
   fixture.emitLoad();
   assert.equal(fixture.intervals.size, 1);
+  const payload = { document_id: "d", signer_id: "s" };
+  fixture.dispatchMessage(messageEvent(fixture, { v: 1, type: "assinafy:ready", payload }));
+  assert.deepEqual(ready, [payload]);
+  assert.equal(fixture.intervals.size, 0);
   signing.destroy();
 });
 
