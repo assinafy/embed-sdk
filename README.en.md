@@ -170,7 +170,7 @@ See the [React, Next.js and WebView examples](docs/frameworks.md). Each mount ne
 ```html
 <div id="signing"></div>
 <script
-  src="https://cdn.jsdelivr.net/npm/@assinafy/embed-sdk@1.1.5/dist/index.global.js"
+  src="https://cdn.jsdelivr.net/npm/@assinafy/embed-sdk@1.1.6/dist/index.global.js"
   integrity="sha384-2HFZdRfNVUBd2bB+RsM8Z3DkhMYJ5WInwOYIKxIQgy92I8jFjWl7cyIxnLDRC4vX"
   crossorigin="anonymous"
 ></script>
