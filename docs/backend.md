@@ -31,7 +31,7 @@ Public applications omit `client_secret`. A successful response is a plain objec
 
 `refresh_token` exists only with `offline_access`; `id_token` only with `openid`. The returned scope omits `offline_access`. Validate the ID token signature, issuer, audience and expiry with an OpenID Connect library before using its subject. Token errors are `{ "error": "...", "error_description": "..." }` (`invalid_grant`, `invalid_client`, `invalid_target`, `invalid_scope`, `invalid_request`, `unsupported_grant_type`). The access token lasts one hour and belongs to the single workspace returned by `GET /v1/accounts`. Send it only as `Authorization: Bearer`; inspect the granted scopes. For `403 InsufficientScope`, read the missing scope from `WWW-Authenticate` or the response message and reconnect with the required permission. Request `account:read` for the workspace profile and signing features.
 
-Use `documents:read` for documents, capacities and notification history, and `documents:write` to request signatures. The workspace list has the usual response wrapper with an array of accounts in `data`. Bind the returned account ID to the connection. The token exchange grant advertised in discovery is reserved for internal service clients.
+Use `documents:read` for documents, capacities and notification history, and `documents:write` to request signatures. The workspace list has the usual response wrapper with an array of accounts in `data`. Bind the returned account ID to the connection. The token exchange grant advertised in discovery is reserved for internal service clients. An unverified application can connect up to 25 workspaces. The authorize and token endpoints accept 50 requests per minute per IP.
 
 For OpenID Connect, request `openid` and add `profile` for a name and `email` for an email address. If you sent a `nonce`, verify it in the ID token. Send the access token to `GET /v1/oauth/userinfo` with no body. Check that `sub` matches the validated ID token. A response with all three scopes looks like this.
 
@@ -45,7 +45,7 @@ On expiry, send this form to the same token endpoint. The optional `resource` mu
 grant_type=refresh_token&refresh_token=REFRESH_TOKEN&client_id=CLIENT_ID&client_secret=CLIENT_SECRET
 ```
 
-The response uses the token shape above. Serialize refreshes per connection and atomically save the new refresh token, valid for 30 days. Reusing the previous token revokes the connection. If refresh fails with `invalid_grant`, ask the user to reconnect.
+The response uses the token shape above without `id_token`. Serialize refreshes per connection and atomically save the new refresh token, valid for 30 days. Reusing the previous token revokes the connection. If refresh fails with `invalid_grant`, ask the user to reconnect.
 
 On disconnect, send the current refresh token to `POST /v1/oauth/revoke` as form data to end the authorization. If no refresh token exists, send the access token.
 
@@ -59,15 +59,15 @@ Authenticated requests return `200` with `{"status":200,"message":"","data":[]}`
 
 ## Request and response conventions
 
-Ordinary JSON responses use `{ "status": 200, "message": "", "data": ... }`. Examples labeled `data` omit that wrapper. The [OpenAPI document](https://api.assinafy.com.br/v1/docs/openapi.json) defines the request bodies, response schemas and optional expansions by path and HTTP method.
+Ordinary JSON responses use `{ "status": 200, "message": "", "data": ... }`. Examples labeled `data` omit that wrapper. Replace the sample dates with your own: `send_at` and `expires_at` must be in the future. The [OpenAPI document](https://api.assinafy.com.br/v1/docs/openapi.json) defines the request bodies, response schemas and optional expansions by path and HTTP method.
 
-Check the HTTP status before reading `data`. Errors can include `code` and `errors: [{ field, code, message }]`. Branch on codes, since messages are localized. Respect `Retry-After` on `429`. A `429 FreePlanEmailLimit` refusal creates no assignment or envelope and sends no invitations. A free workspace above its signer limit answers `403 FreePlanSignerLimit`. If the invitation count exceeds the entire daily allowance, creation can return `429` without a code. Reduce the number of recipients in that case. A `503` during the free plan email limit check also leaves nothing created or charged. Retry later.
+Check the HTTP status before reading `data`. Errors can include `code` and `errors: [{ field, code, message }]`. Branch on codes, since messages are localized. Respect `Retry-After` on `429`. A `429 FreePlanEmailLimit` refusal creates no assignment or envelope and sends no invitations. A free workspace above its signer limit answers `403 FreePlanSignerLimit`. If the invitations exceed the entire daily allowance, creation returns `429 FreePlanEmailLimitExceeded`. Waiting does not help, so reduce the number of recipients. A `503` during the free plan email limit check also leaves nothing created or charged. Retry later.
 
 ```json
 {"status":429,"data":null,"message":"The free plan has reached its daily signer email limit. Try again in 3 hours.","code":"FreePlanEmailLimit"}
 ```
 
-After a timeout, repeat an assignment or envelope creation with its original `Idempotency-Key`. For other writes, read the resource before retrying.
+After a timeout, repeat a document upload or a signer, assignment or envelope creation with its original `Idempotency-Key`. For other writes, read the resource before retrying. On uploads and signers the key belongs to the user, workspace and route: a retry returns the first resource, `404` if it was deleted, or `409 IdempotencyKeyInUse` while the first request runs. An OAuth token needs `documents:read` for the key to count.
 
 ## 0. Check the entitlement
 
@@ -99,7 +99,7 @@ Register up to ten exact HTTPS origins. HTTP works only on localhost and 127.0.0
 
 ## 2. Upload and select the signer
 
-Upload a PDF with `POST /v1/accounts/{accountId}/documents`, `multipart/form-data` field `file`. Let your HTTP client set the multipart boundary. Save `data.id` as `documentId`. `GET /v1/documents/{documentId}` returns status, pages and assignment; wait for `metadata_ready` when placing fields or creating an envelope. A virtual assignment may be created earlier, but a session can return `409 document_not_ready` until processing finishes.
+Upload a PDF, DOC, DOCX or ODT with `POST /v1/accounts/{accountId}/documents`, `multipart/form-data` field `file`, up to 25 MB and 2,000 pages. Other content returns `415`. Send a unique `Idempotency-Key`. Let your HTTP client set the multipart boundary. Save `data.id` as `documentId`. `GET /v1/documents/{documentId}` returns status, pages and assignment; wait for `metadata_ready` when placing fields or creating an envelope. A virtual assignment may be created earlier, but a session can return `409 document_not_ready` until processing finishes.
 
 Example upload response `data` for `file=@agreement.pdf` with no team selected
 
@@ -166,7 +166,7 @@ Save `data.id` as `assignmentId`. Read-only members may receive no `signing_urls
 
 A document takes one assignment. Retrying with the same `Idempotency-Key` after a lost response returns the assignment as it stands, without sending or charging again, even if the body changed. The key is case-sensitive, belongs to the document and does not expire. `409 IdempotencyKeyInUse` means that the first request is still running, so try again shortly. Any other key, or none, returns `400` once an assignment exists. The API ignores the key of an OAuth token without `documents:read`. In that case, reconnect with the scope or check the document in the dashboard before retrying.
 
-Optional creation fields include `message`, `copy_receiver_ids` (contact IDs for signed copies), `reminder` and `expires_at`. Send an ISO 8601 deadline with a time zone at least an hour ahead. The response lists copy recipients in `copy_receivers`.
+Optional creation fields include `message`, `copy_receiver_ids` (contact IDs for signed copies), `reminder` and `expires_at`. Send an ISO 8601 deadline with a time zone at least an hour ahead. The response lists copy recipients in `copy_receivers`. To change the deadline later, send `{"expires_at":"2026-12-31T23:59:59-03:00"}`, or `null` to remove it, to `PUT /v1/documents/{documentId}/assignments/{assignmentId}/reset-expiration`. It returns the updated assignment and emails the pending signers invited by email whose turn has come.
 
 Send one channel in `notification_methods`. Two return `400`. An empty array or omitted field infers the channel from verification. When only the channel is supplied, the API infers the matching verification method. When both fields are absent, the default is Email for both. Supply a compatible contact address for the chosen channel, including for external methods.
 
@@ -208,19 +208,29 @@ An assignment can require approval before the first signing step. On eligible pa
 
 `require_scroll_to_end` is an assignment creation option. Send a JSON boolean. When enabled, the signing page waits for the signer to reach the end before submitting. A missing scroll confirmation returns `400 ScrollToEndRequired`. This records the signer's declaration.
 
-On eligible paid plans, `"allow_handoff":true` on an assignment or envelope lets a verified Email or Whatsapp signer transfer the request once. In an envelope this covers all their remaining eligible documents. The new invitation uses the original channel and price. Re-read the assignment and authorize the current signer before minting. These options use the regular assignment or envelope response. Neither approval nor handoff adds an SDK event.
+On eligible paid plans, `"allow_handoff":true` on an assignment or envelope lets a verified Email or Whatsapp signer transfer the request once. **An embedded signer cannot transfer (`403`)**, so this option serves the other signers of the document. In an envelope it covers all their remaining eligible documents. The new invitation uses the original channel at the current price. These options use the regular assignment or envelope response. Neither approval nor handoff adds an SDK event.
 
 Set `"require_signature_image":true` on an assignment or envelope to require each signer to have a signature image before signing. An image from an earlier document counts, and a digital certificate signer needs none. Signing without one returns `400 SignatureMissing`. It matters for `virtual` documents, since `collect` always needs an image. Send a JSON boolean at creation. The assignment estimate does not check it.
 
+On a paid plan, `"hide_signers":true` on an assignment or envelope hides the signers from each other on the signing page, in the messages they get and in each signer's certified copy. You, the approvers and the copy recipients still get the whole document, with every name. Add `"hide_signer_count":true` to hide how many there are too; alone it returns `400`. Your backend still reads every signer, and the assignment then reports the options that are on. A `DigitalCertificate` signer cannot be combined with them (`400`). Both estimates check these options. Text inside the document is not changed.
+
 ### Replace a pending signer
 
-The sender can hand a pending signature to another workspace contact. Use an API key or user token, since OAuth applications cannot call these endpoints. First read `GET /v1/documents/{documentId}/signers/{signerId}/replacement` (no body). Its `data` holds the signer's pending documents in order under `documents`, each with its `id`, and the invitation price under `credits`. Confirm them, then send `POST` to the same path:
+**An embedded signer cannot be replaced (`403`).** To change the person, cancel the request and create a new one. To correct their email or phone, update the contact with `PUT /v1/accounts/{accountId}/signers/{signerId}` before they verify, then resend the code as described in [manual reminders](#manual-reminders).
+
+On a paid plan, the member who sent the document can hand the pending signature of an Email or Whatsapp signer who is not embedded to another workspace contact. Use an API key or user token, since OAuth applications cannot call these endpoints. First read `GET /v1/documents/{documentId}/signers/{signerId}/replacement` (no body):
+
+```json
+{"status":200,"message":"","data":{"documents":[{"id":"DOCUMENT_ID","name":"agreement.pdf"}],"channels":["Email"],"credits":0}}
+```
+
+`channels` lists the contact details the new person needs, and `credits` is the invitation price. Confirm them, then send `POST` to the same path:
 
 ```json
 {"document_ids":["DOCUMENT_ID"],"signer_id":"NEW_SIGNER_ID","reason":"The signer left the company","max_total_credits":0}
 ```
 
-Send every listed document ID. `reason` is required, up to 255 characters. `signer_id` is the new contact, and `max_total_credits` caps the charge. `200` keeps existing signatures and fields. `409` means that the pending documents or the recipient changed, so read the preview again. `404` means that the signer has nothing pending there. The previous signer can no longer sign: destroy their frame, read the assignment again and mint for the new signer ID only if its entry in `signing_urls` has `embedded: true`.
+Send every listed document ID. `reason` is required, up to 255 characters without HTML. `max_total_credits` caps the charge (`409 CreditCeilingExceeded`). Success returns `data: []` and keeps existing signatures and fields. Any other `409` means that the pending documents or the recipient changed, so read the preview again. `404` means that the signer has nothing pending on that document.
 
 ### Placed fields and signing order
 
@@ -230,7 +240,7 @@ Use `GET /v1/accounts/{accountId}/fields?include_standard=true` to include the b
 {"method":"collect","signers":[{"id":"SIGNER_ID","verification_method":"Email","notification_methods":["Email"],"embedded":true}],"entries":[{"page_id":"PAGE_ID","fields":[{"signer_id":"SIGNER_ID","field_id":"FIELD_ID","display_settings":{"left":72,"top":72,"width":240,"height":80,"fontSize":22}}]}]}
 ```
 
-Geometry is in pixels of the 150-DPI page image, from the upper-left corner; keep it inside the page's `width` and `height`. Each signer must own at least one placed field. Digital certificates cannot sign `collect` assignments. For sequential signing, every signer must provide `step`, contiguous from 1; later steps cannot mint a usable session until activated (`409 document_unavailable`).
+Geometry is in pixels of the 150-DPI page image, from the upper-left corner; keep it inside the page's `width` and `height`. Each signer must own at least one placed field. On fields other than `signature`, `initial` and `signatureDate`, `field_name` (up to 255 characters) and `field_required` (boolean) replace the definition's name and requirement for this document only. Digital certificates cannot sign `collect` assignments. For sequential signing, every signer must provide `step`, contiguous from 1; later steps cannot mint a usable session until activated (`409 document_unavailable`).
 
 For example, to invite a witness after the first signer finishes and enable weekly email reminders on an eligible plan, send the following assignment body.
 
@@ -392,7 +402,7 @@ Invitations and reminders are backend operations, not SDK events. A successful a
 {"status":200,"message":"","data":[{"signer_id":"SIGNER_ID","notification_history":[{"event":"signature_request","status":"delivered","error_code":null,"error_message":null,"sent_at":"2026-11-24T12:00:00Z","failed_at":null,"delivered_at":"2026-11-24T12:00:05Z","opened_at":null}]}]}
 ```
 
-`status` records the furthest stage reached, one of `sent`, `delivered`, `opened` or `failed`. Failures include an `error_code` such as `AddressNotFound` or `NotOnWhatsapp`. Opens can reflect automated link checks. A signer without invitations has an empty history.
+`status` records the furthest stage reached, one of `sent`, `delivered`, `opened` or `failed`. Failures include an `error_code` such as `AddressNotFound` or `NotOnWhatsapp`. Opens can reflect automated link checks. A signer without invitations has an empty history. To follow delivery without polling, subscribe a webhook endpoint to `signature_request_delivery_failed`, which covers both channels, and to `signature_request_delivered` and `signature_request_opened`, which cover email only.
 
 To see rendered WhatsApp content, use `GET /v1/documents/{documentId}/assignments/{assignmentId}/whatsapp-notifications` (OAuth scope `documents:read`). Button entries contain labels only.
 
@@ -412,14 +422,14 @@ The signer can opt out via the link in a reminder. The signer-facing `PUT /v1/si
 
 - Resend one document's invitation with `PUT /v1/documents/{documentId}/assignments/{assignmentId}/signers/{signerId}/resend` (no body). It is refused within two minutes of the previous reminder and after ten in 24 hours; price it first with `POST .../signers/{signerId}/estimate-resend-cost`.
 - Remind an envelope signer with `PUT /v1/accounts/{accountId}/envelopes/{envelopeId}/signers/{signerId}/resend` (no body), priced by `POST .../estimate-resend-cost` on the same path.
-- Both resend the existing code and share the reminder limits across an envelope and its documents. Changing the contact before verification invalidates an open session. On `session_expired`, mint a fresh session.
+- Both resend the existing code and share the reminder limits across an envelope and its documents. Changing the contact before verification issues a new code without sending it and invalidates an open session. Resend to deliver the new code, and on `session_expired` mint a fresh session.
 - Invitations also work outside the iframe. An open frame can report `signed` with `via: "external"`.
 
 A closed envelope returns `409 EnvelopeClosed` on resend. On the free plan, a document reminder can return `429 FreePlanEmailLimit` with `Retry-After`. A `503` sends nothing but counts toward the reminder limits. Both reminder estimates take no body and return `data` like `{"total":0,"breakdown":[],"credit_balance":10,"has_sufficient_credits":true}`. Check the reminder response's `is_sent` and then consult notification history for delivery. Document responses carry `{"is_sent":true,"document_id":"DOCUMENT_ID","signer_id":"SIGNER_ID"}`. Envelope responses carry `{"is_sent":true,"envelope_id":"ENVELOPE_ID","signer_id":"SIGNER_ID"}`.
 
 ### Watchers
 
-A watcher follows a document without signing it and receives one email when it ends, whether signed by all, declined or expired. Set up to ten contacts that have an email address with `PUT /v1/documents/{documentId}/watchers`. The list replaces the previous one, and an empty array removes everyone. OAuth applications cannot use this endpoint.
+A watcher follows a document without signing it and receives one email when it ends, whether signed by all, declined, cancelled or expired. Set up to ten contacts that have an email address with `PUT /v1/documents/{documentId}/watchers`. The list replaces the previous one, and an empty array removes everyone. OAuth applications cannot use this endpoint.
 
 ```json
 {"watcher_ids":["CONTACT_ID"]}
@@ -472,7 +482,7 @@ Response
 {"status":200,"message":"","data":{"resource":"activity_event_subscription","id":"ENDPOINT_ID","name":null,"url":"https://app.example.com/webhooks/assinafy","email":"ops@example.com","events":["signer_signed_document","signer_rejected_document","user_rejected_document","document_expired","document_ready"],"is_active":true,"is_held":false,"held_since":null,"signing_enabled":true,"created_at":"2026-11-24T12:00:00Z","updated_at":"2026-11-24T12:00:00Z","secret":"whsec_BASE64_KEY"}}
 ```
 
-Store `secret` on the server. Signatures follow [Standard Webhooks](https://www.standardwebhooks.com), so any library for that specification can verify them. To verify by hand, compute the HMAC-SHA256 of `{webhook-id}.{webhook-timestamp}.{raw body}` with the base64-decoded part of the secret after `whsec_`. Compare its base64 value in constant time with each space-separated `v1,` entry in the `webhook-signature` header. Reject timestamps more than a few minutes from your clock, and use `webhook-id` to ignore repeated deliveries. Answer with any `2xx`.
+Store `secret` on the server. Signatures follow [Standard Webhooks](https://www.standardwebhooks.com), so any library for that specification can verify them. To verify by hand, compute the HMAC-SHA256 of `{webhook-id}.{webhook-timestamp}.{raw body}` with the base64-decoded part of the secret after `whsec_`. Compare its base64 value in constant time with each space-separated `v1,` entry in the `webhook-signature` header. Reject timestamps more than a few minutes from your clock, and use `webhook-id` to ignore repeated deliveries. Answer with any `2xx`. A connection error, `408`, `429` or `5xx` is retried up to six attempts in all. After ten failures in a row the endpoint is paused (`is_held`) and probed until it answers. An OAuth application that loses the secret must rotate it with `POST /v1/accounts/{accountId}/webhooks/endpoints/{endpointId}/secret/rotate`.
 
 Each delivery is a `POST` with this shape. `object` is the document with its assignment and pages, shortened here. Dates in webhook bodies are Unix times in seconds.
 

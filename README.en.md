@@ -170,7 +170,7 @@ See the [React, Next.js and WebView examples](docs/frameworks.md). Each mount ne
 ```html
 <div id="signing"></div>
 <script
-  src="https://cdn.jsdelivr.net/npm/@assinafy/embed-sdk@1.1.6/dist/index.global.js"
+  src="https://cdn.jsdelivr.net/npm/@assinafy/embed-sdk@1.1.7/dist/index.global.js"
   integrity="sha384-2HFZdRfNVUBd2bB+RsM8Z3DkhMYJ5WInwOYIKxIQgy92I8jFjWl7cyIxnLDRC4vX"
   crossorigin="anonymous"
 ></script>
@@ -181,7 +181,7 @@ Use `Assinafy.create({ sessionUrl: url })` with the handlers above. `integrity` 
 ## Good to know
 
 - **6-digit code:** it arrives in the invitation (e-mail or WhatsApp), not in the iframe, and the iframe has no resend button. To resend it, call `PUT /v1/documents/{documentId}/assignments/{assignmentId}/signers/{signerId}/resend` from your backend. The same code is resent, so an open iframe keeps working.
-- **E-mail or phone changes:** changing the signer's contact before they verify issues a new code. The open iframe receives `session_expired`, and you create a new session.
+- **E-mail or phone changes:** changing the signer's contact before they verify issues a new code, which only goes out when you call the resend endpoint above. The open iframe receives `session_expired`, and you create a new session.
 - **Iframe reloads:** the SDK runs the handshake again by itself, and `ready` fires again.
 - **Envelopes:** create the session on any document still waiting for the signer. The list of pending documents loads after `ready`. With `Bypass`, the frame can stay on the preparation screen. The frame sends `signed` or `declined` when none remain. When present, `document_ids` lists the documents completed in the final step. Confirm each document on the backend.
 - **Contracts:** contract tracking is backend metadata on the document and uses the same signing session. See [envelopes and contracts](docs/backend.md).

@@ -170,7 +170,7 @@ Veja os [exemplos de React, Next.js e WebView](docs/frameworks.md). Cada montage
 ```html
 <div id="assinatura"></div>
 <script
-  src="https://cdn.jsdelivr.net/npm/@assinafy/embed-sdk@1.1.6/dist/index.global.js"
+  src="https://cdn.jsdelivr.net/npm/@assinafy/embed-sdk@1.1.7/dist/index.global.js"
   integrity="sha384-2HFZdRfNVUBd2bB+RsM8Z3DkhMYJ5WInwOYIKxIQgy92I8jFjWl7cyIxnLDRC4vX"
   crossorigin="anonymous"
 ></script>
@@ -181,7 +181,7 @@ Use `Assinafy.create({ sessionUrl: url })` com os mesmos handlers do exemplo aci
 ## Bom saber
 
 - **Código de 6 dígitos:** chega no convite (e-mail ou WhatsApp), não no iframe, e o iframe não tem botão de reenvio. Para reenviar, chame do backend `PUT /v1/documents/{documentId}/assignments/{assignmentId}/signers/{signerId}/resend`. O mesmo código é reenviado, e um iframe aberto continua funcionando.
-- **Mudança de e-mail ou telefone:** alterar o contato do signatário antes da verificação gera um novo código. O iframe aberto recebe `session_expired`, e você gera uma nova sessão.
+- **Mudança de e-mail ou telefone:** alterar o contato do signatário antes da verificação gera um novo código, que só é enviado quando você chama o endpoint de reenvio acima. O iframe aberto recebe `session_expired`, e você gera uma nova sessão.
 - **Recarregar o iframe:** o SDK refaz a verificação sozinho, e `ready` dispara de novo.
 - **Envelopes:** gere a sessão em qualquer documento pendente do signatário. A lista de documentos pendentes carrega após `ready`. Com `Bypass`, o iframe pode permanecer na tela de preparação. `signed` (ou `declined`) chega quando não resta nenhum, e `document_ids`, quando presente, lista os documentos concluídos na última etapa. Confirme cada documento no backend.
 - **Contratos:** o acompanhamento do contrato é metadado do documento no backend e usa a mesma sessão. Veja [envelopes e contratos](docs/backend.md).
