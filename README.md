@@ -16,7 +16,7 @@ A chave de API nunca vai para o navegador. O pacote cuida do iframe; seu backend
 ## Antes de começar
 
 - Seu plano precisa incluir o recurso **Embed**. Sem ele, as chamadas abaixo respondem `403` com o código `PlanRestricted`. Confira em `GET /v1/accounts/{accountId}?expand=signing_features` (`Embed: true`) e fale com o seu gerente de conta para habilitá-lo.
-- Use uma **chave de API** ou bearer token de usuário no backend. **Tokens de aplicações OAuth não podem gerenciar origens nem gerar sessões Embed**, mesmo com `documents:write`. Veja [autenticação](docs/backend.md#authentication).
+- Use uma **chave de API** ou bearer token de usuário no backend. Para gerar sessões, ela deve ser de um proprietário ou organizador da conta. **Tokens de aplicações OAuth não podem gerenciar origens nem gerar sessões Embed**, mesmo com `documents:write`. Veja [autenticação](docs/backend.md#authentication).
 - A referência completa da API está no [guia de assinatura incorporada](https://api.assinafy.com.br/v1/docs#tag/embedded-signing-guide).
 
 ## Passo 1: registre as origens do seu site
@@ -79,7 +79,7 @@ export async function criarSessaoDeAssinatura(documentId: string, assignmentId: 
 Exponha essa função por uma rota autenticada do seu app, por exemplo `POST /api/signing-session`. Obtenha os IDs no servidor e verifique se o usuário autenticado pode assinar esse documento como esse signatário. Retorne o objeto JSON `{ "url": "..." }` com `Cache-Control: no-store`.
 
 - Cada URL funciona **uma única vez** e expira em **5 minutos**. Gere uma nova sempre que exibir o iframe, inclusive depois de recarregar a página. Nunca a guarde nem a reutilize.
-- O limite é de 30 sessões por signatário por hora.
+- O limite é de 30 sessões por hora para cada signatário de uma atribuição.
 
 Se a API recusar:
 
@@ -87,12 +87,13 @@ Se a API recusar:
 |---|---|---|
 | `400` | `embed_not_enabled_for_signer` | Marque o signatário com `"embedded": true` (passo 2) |
 | `403` | `PlanRestricted` | Peça a habilitação do recurso Embed |
+| `403` | | Use a chave ou o token de um proprietário ou organizador da conta. Tokens OAuth não são aceitos |
 | `404` | | Confira os IDs do documento, da atribuição e do signatário |
 | `409` | `already_signed` | O signatário já assinou: mostre o estado final |
 | `409` | `document_not_ready` | O documento ainda está sendo processado: tente de novo em alguns segundos |
 | `409` | `document_unavailable` | O documento não pode mais ser assinado, ou ainda não é a vez desse signatário (assinatura sequencial) |
 | `409` | `embed_origins_missing` | Registre uma origem (passo 1) |
-| `429` | | Sessões demais para esse signatário: aguarde antes de tentar de novo |
+| `429` | | Sessões demais para esse signatário, ou requisições demais: aguarde os segundos de `Retry-After` |
 
 ## Passo 4: exiba a assinatura no navegador
 
@@ -170,8 +171,8 @@ Veja os [exemplos de React, Next.js e WebView](docs/frameworks.md). Cada montage
 ```html
 <div id="assinatura"></div>
 <script
-  src="https://cdn.jsdelivr.net/npm/@assinafy/embed-sdk@1.1.7/dist/index.global.js"
-  integrity="sha384-2HFZdRfNVUBd2bB+RsM8Z3DkhMYJ5WInwOYIKxIQgy92I8jFjWl7cyIxnLDRC4vX"
+  src="https://cdn.jsdelivr.net/npm/@assinafy/embed-sdk@1.1.8/dist/index.global.js"
+  integrity="sha384-CEIJtxUZKpotFs7ojdjYUSBMRoKIPFkXUIdMO4TxZ6FPwFPXW64aqujKzz4ws9y+"
   crossorigin="anonymous"
 ></script>
 ```

@@ -73,7 +73,7 @@ If insertion throws, the SDK removes the frame, listeners and handshake timer, r
 
 ## Protocol and lifecycle
 
-The parent sends `{ "v": 1, "type": "assinafy:hello" }` to the session URL's exact origin. After each iframe load it sends at most 20 hellos, 500 ms apart. A valid ready/error or signing outcome stops the handshake; resize alone does not. If unanswered, the SDK emits `{ "code": "handshake_timeout", "message": "Assinafy signing iframe did not become ready." }` after 12.5 seconds, allowing time for the frame's own origin check. An error received before load suppresses a later handshake timeout.
+The parent sends `{ "v": 1, "type": "assinafy:hello" }` to the session URL's exact origin. After each iframe load it sends at most 20 hellos, 500 ms apart. A valid ready/error or signing outcome stops the handshake; resize alone does not. If unanswered, the SDK emits `{ "code": "handshake_timeout", "message": "Assinafy signing iframe did not become ready." }` after 12.5 seconds, allowing time for the frame's own origin check. After the frame reports an error, the SDK still sends hellos on the next load but emits no `handshake_timeout` until the frame answers `ready`.
 
 Incoming messages use `{ "v": 1, "type": "assinafy:<event>", "payload": ... }`. Both the origin and the mounted iframe's `contentWindow` must match. Invalid versions, unknown event names and malformed payloads are ignored, including a `document_ids` that is not an array of strings. The frame validates the registered parent origin; API/session validation remains the server's responsibility.
 

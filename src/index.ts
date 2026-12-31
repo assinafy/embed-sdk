@@ -201,8 +201,7 @@ class SigningClient implements Signing {
   }
 
   readonly #startHello = (): void => {
-    // Frame errors are terminal and can arrive before load: nothing would answer a hello.
-    if (!this.#frame || this.#frameFailed) return;
+    if (!this.#frame) return;
 
     this.#stopHello();
     let attempts = 0;
@@ -218,6 +217,8 @@ class SigningClient implements Signing {
         );
       } else if (attempts > 25) {
         this.#stopHello();
+        // A frame that already reported an error, even before load, owes no answer.
+        if (this.#frameFailed) return;
         this.#emit("error", {
           code: "handshake_timeout",
           message: "Assinafy signing iframe did not become ready.",
@@ -245,8 +246,10 @@ class SigningClient implements Signing {
     if (!message) return;
 
     // Per the protocol only ready, error or an outcome ends the handshake; resize does not.
-    if (message.name !== "resize") this.#stopHello();
-    if (message.name === "error") this.#frameFailed = true;
+    if (message.name !== "resize") {
+      this.#stopHello();
+      this.#frameFailed = message.name === "error";
+    }
 
     if (message.name === "resize" && this.#frame) {
       this.#frame.style.height = `${Math.max(message.payload.height, 200)}px`;

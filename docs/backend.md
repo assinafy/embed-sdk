@@ -31,7 +31,7 @@ Public applications omit `client_secret`. A successful response is a plain objec
 
 `refresh_token` exists only with `offline_access`; `id_token` only with `openid`. The returned scope omits `offline_access`. Validate the ID token signature, issuer, audience and expiry with an OpenID Connect library before using its subject. Token errors are `{ "error": "...", "error_description": "..." }` (`invalid_grant`, `invalid_client`, `invalid_target`, `invalid_scope`, `invalid_request`, `unsupported_grant_type`). The access token lasts one hour and belongs to the single workspace returned by `GET /v1/accounts`. Send it only as `Authorization: Bearer`; inspect the granted scopes. For `403 InsufficientScope`, read the missing scope from `WWW-Authenticate` or the response message and reconnect with the required permission. Request `account:read` for the workspace profile and signing features.
 
-Use `documents:read` for documents, capacities and notification history, and `documents:write` to request signatures. The workspace list has the usual response wrapper with an array of accounts in `data`. Bind the returned account ID to the connection. The token exchange grant advertised in discovery is reserved for internal service clients. An unverified application can connect up to 25 workspaces. The authorize and token endpoints accept 50 requests per minute per IP.
+Use `documents:read` for documents, capacities and notification history, and `documents:write` to request signatures. The workspace list has the usual response wrapper with an array of accounts in `data`. Bind the returned account ID to the connection. The token exchange grant advertised in discovery is reserved for internal service clients. An unverified application can hold up to 25 active connections, each one user in one workspace. The authorize and token endpoints accept 50 requests per minute per IP.
 
 For OpenID Connect, request `openid` and add `profile` for a name and `email` for an email address. If you sent a `nonce`, verify it in the ID token. Send the access token to `GET /v1/oauth/userinfo` with no body. Check that `sub` matches the validated ID token. A response with all three scopes looks like this.
 
@@ -178,7 +178,7 @@ Send one channel in `notification_methods`. Two return `400`. An empty array or 
 | `DigitalCertificate` | `["Email"]` or `["Whatsapp"]` | No | ICP-Brasil certificate, CPF/CNPJ in `government_id`, `DigitalCertificate` feature, `virtual`, alone in the signing step |
 | `IdDocumentFaceMatchBasic` | `["Email"]` or `["Whatsapp"]` | No | Full name and valid CPF, `VerificationIdDocumentFaceMatchBasic` feature |
 
-For an account authorized to identify its own signers, send `{"id":"SIGNER_ID","verification_method":"Bypass","embedded":true}` inside `signers`. Omit `notification_methods`. The response can report `notification_methods: ["Bypass"]` and `notified: true` with an empty history. The public method enums omit this account-specific option.
+For an account authorized to identify its own signers, send `{"id":"SIGNER_ID","verification_method":"Bypass","embedded":true}` inside `signers`. Omit `notification_methods`. The response can report `notification_methods: ["Bypass"]` and `notified: true` with an empty history.
 
 For certificate or identity verification, omit `embedded` or set it to `false`. A certificate request uses the same assignment response shape.
 
@@ -230,7 +230,7 @@ On a paid plan, the member who sent the document can hand the pending signature 
 {"document_ids":["DOCUMENT_ID"],"signer_id":"NEW_SIGNER_ID","reason":"The signer left the company","max_total_credits":0}
 ```
 
-Send every listed document ID. `reason` is required, up to 255 characters without HTML. `max_total_credits` caps the charge (`409 CreditCeilingExceeded`). Success returns `data: []` and keeps existing signatures and fields. Any other `409` means that the pending documents or the recipient changed, so read the preview again. `404` means that the signer has nothing pending on that document.
+Send every listed document ID, in the same order. `reason` is required, up to 255 characters without HTML. `max_total_credits` caps the charge (`409 CreditCeilingExceeded`). Success returns `data: []` and keeps existing signatures and fields. Any other `409` means that the pending documents or the recipient changed, so read the preview again. `404` means that the signer has nothing pending on that document.
 
 ### Placed fields and signing order
 
@@ -292,7 +292,7 @@ OAuth applications need `documents:write` for all of them. The list also require
 {"status":200,"message":"","data":{"url":"https://app.assinafy.com.br/embed/SESSION_TOKEN","expires_at":"2026-11-24T12:06:00Z"}}
 ```
 
-Return only `{ "url": "..." }` from your authenticated application route, with `Cache-Control: no-store`. The URL is a bearer credential, expires in five minutes and is consumed once. Request a fresh URL for each new SDK instance. The signing frame exchanges the token; your application must not prefetch or exchange it first. Limit: 30 sessions per signer per hour. The refusal codes and their handling are in the README.
+Return only `{ "url": "..." }` from your authenticated application route, with `Cache-Control: no-store`. The URL is a bearer credential, expires in five minutes and is consumed once. Request a fresh URL for each new SDK instance. The signing frame exchanges the token; your application must not prefetch or exchange it first. Mint with the API key or user token of an owner or organizer of the workspace; other members get `403` without a code. Limit: 30 sessions per hour for each signer of an assignment, then `429` with `Retry-After`. The refusal codes and their handling are in the README.
 
 Use `create({ sessionUrl: url })`, register handlers, then `mount(target)` as in the README. Destroy on leaving the screen. Wait for `ready` to confirm the origin handshake. Document preparation can continue after this event. For errors and all event payload types, see [the SDK reference](sdk.md).
 
@@ -429,7 +429,7 @@ A closed envelope returns `409 EnvelopeClosed` on resend. On the free plan, a do
 
 ### Watchers
 
-A watcher follows a document without signing it and receives one email when it ends, whether signed by all, declined, cancelled or expired. Set up to ten contacts that have an email address with `PUT /v1/documents/{documentId}/watchers`. The list replaces the previous one, and an empty array removes everyone. OAuth applications cannot use this endpoint.
+A watcher follows a document without signing it and receives one email when it ends, whether signed by all, declined, cancelled or expired. A free workspace past its daily signer email limit sends only the one for a document signed by all. Set up to ten contacts that have an email address with `PUT /v1/documents/{documentId}/watchers`. The list replaces the previous one, and an empty array removes everyone. OAuth applications cannot use this endpoint.
 
 ```json
 {"watcher_ids":["CONTACT_ID"]}
@@ -483,6 +483,12 @@ Response
 ```
 
 Store `secret` on the server. Signatures follow [Standard Webhooks](https://www.standardwebhooks.com), so any library for that specification can verify them. To verify by hand, compute the HMAC-SHA256 of `{webhook-id}.{webhook-timestamp}.{raw body}` with the base64-decoded part of the secret after `whsec_`. Compare its base64 value in constant time with each space-separated `v1,` entry in the `webhook-signature` header. Reject timestamps more than a few minutes from your clock, and use `webhook-id` to ignore repeated deliveries. Answer with any `2xx`. A connection error, `408`, `429` or `5xx` is retried up to six attempts in all. After ten failures in a row the endpoint is paused (`is_held`) and probed until it answers. An OAuth application that loses the secret must rotate it with `POST /v1/accounts/{accountId}/webhooks/endpoints/{endpointId}/secret/rotate`.
+
+Without a body, rotation stops the old secret at once. Send `{"keep_previous":true}` to keep it signing beside the new one for 24 hours, so you can switch without rejecting deliveries:
+
+```json
+{"status":200,"message":"","data":{"secret":"whsec_NEW_BASE64_KEY","previous_secret_expires_at":"2026-11-25T12:00:00Z"}}
+```
 
 Each delivery is a `POST` with this shape. `object` is the document with its assignment and pages, shortened here. Dates in webhook bodies are Unix times in seconds.
 

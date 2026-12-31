@@ -16,7 +16,7 @@ The API key never reaches the browser. This package handles the iframe; your bac
 ## Before you start
 
 - Your plan must include the **Embed** feature. Without it, the calls below answer `403` with code `PlanRestricted`. Check `GET /v1/accounts/{accountId}?expand=signing_features` (`Embed: true`) and ask your account manager to enable it.
-- Use an **API key** or user bearer token on your backend. **OAuth application tokens cannot manage embed origins or mint embed sessions**, even with `documents:write`; OAuth for other API operations is covered in the [backend guide](docs/backend.md#authentication).
+- Use an **API key** or user bearer token on your backend. To mint sessions, it must belong to an owner or organizer of the account. **OAuth application tokens cannot manage embed origins or mint embed sessions**, even with `documents:write`; OAuth for other API operations is covered in the [backend guide](docs/backend.md#authentication).
 - The full API reference is the [embedded signing guide](https://api.assinafy.com.br/v1/docs#tag/embedded-signing-guide).
 
 ## Step 1: register your site's origins
@@ -79,7 +79,7 @@ export async function createSigningSession(documentId: string, assignmentId: str
 Expose this function through an authenticated route in your app, for example `POST /api/signing-session`. Resolve the IDs on your server and authorize the signed-in user for this document and signer. Return the JSON object `{ "url": "..." }` with `Cache-Control: no-store`.
 
 - Each URL works **once** and expires after **5 minutes**. Create a new one every time you show the iframe, including after a page reload. Never store or reuse it.
-- The limit is 30 sessions per signer per hour.
+- The limit is 30 sessions per hour for each signer of an assignment.
 
 If the API refuses:
 
@@ -87,12 +87,13 @@ If the API refuses:
 |---|---|---|
 | `400` | `embed_not_enabled_for_signer` | Set `"embedded": true` on the signer (step 2) |
 | `403` | `PlanRestricted` | Ask to have the Embed feature enabled |
+| `403` | | Use the key or token of an owner or organizer of the account. OAuth tokens are not accepted |
 | `404` | | Check the document, assignment, and signer IDs |
 | `409` | `already_signed` | The signer already signed: show the final state |
 | `409` | `document_not_ready` | The document is still being processed: try again in a few seconds |
 | `409` | `document_unavailable` | The document can no longer be signed, or it is not this signer's turn yet (sequential signing) |
 | `409` | `embed_origins_missing` | Register an origin (step 1) |
-| `429` | | Too many sessions for this signer: wait before trying again |
+| `429` | | Too many sessions for this signer, or too many requests: wait the seconds in `Retry-After` |
 
 ## Step 4: show the signing screen in the browser
 
@@ -170,8 +171,8 @@ See the [React, Next.js and WebView examples](docs/frameworks.md). Each mount ne
 ```html
 <div id="signing"></div>
 <script
-  src="https://cdn.jsdelivr.net/npm/@assinafy/embed-sdk@1.1.7/dist/index.global.js"
-  integrity="sha384-2HFZdRfNVUBd2bB+RsM8Z3DkhMYJ5WInwOYIKxIQgy92I8jFjWl7cyIxnLDRC4vX"
+  src="https://cdn.jsdelivr.net/npm/@assinafy/embed-sdk@1.1.8/dist/index.global.js"
+  integrity="sha384-CEIJtxUZKpotFs7ojdjYUSBMRoKIPFkXUIdMO4TxZ6FPwFPXW64aqujKzz4ws9y+"
   crossorigin="anonymous"
 ></script>
 ```

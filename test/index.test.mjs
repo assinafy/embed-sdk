@@ -258,21 +258,39 @@ test("accepts an error without a message, as older frames send it", () => {
   signing.destroy();
 });
 
-test("a frame error before iframe load suppresses the handshake and its timeout", () => {
+test("a frame error before iframe load suppresses the handshake timeout, not the handshake", () => {
   const fixture = browserFixture();
   const signing = create({ sessionUrl: SESSION_URL });
   const errors = [];
+  const ready = [];
   signing.on("error", (payload) => errors.push(payload));
+  signing.on("ready", (payload) => ready.push(payload));
   signing.mount(fixture.container);
+  const runTimer = () => {
+    const tick = [...fixture.intervals.values()][0];
+    for (let attempt = 2; attempt <= 26; attempt += 1) tick();
+  };
 
-  // The live frame posts session_expired before its load event fires.
+  // The live frame can post session_expired before its load event fires.
   const expired = { code: "session_expired", message: "Session expired." };
   fixture.dispatchMessage(messageEvent(fixture, { v: 1, type: "assinafy:error", payload: expired }));
   fixture.emitLoad();
-
-  assert.deepEqual(fixture.posted, []);
+  runTimer();
   assert.equal(fixture.intervals.size, 0);
   assert.deepEqual(errors, [expired]);
+
+  // A reload that recovers still needs a hello before the frame can answer ready.
+  fixture.posted.length = 0;
+  fixture.emitLoad();
+  assert.equal(fixture.posted.length, 1);
+  const payload = { document_id: "d", signer_id: "s" };
+  fixture.dispatchMessage(messageEvent(fixture, { v: 1, type: "assinafy:ready", payload }));
+  assert.deepEqual(ready, [payload]);
+
+  // After ready, an unanswered reload is reported again.
+  fixture.emitLoad();
+  runTimer();
+  assert.deepEqual(errors.map(({ code }) => code), ["session_expired", "handshake_timeout"]);
   signing.destroy();
 });
 
@@ -534,6 +552,15 @@ test("destroy before iframe load detaches the pending load handler", () => {
   assert.doesNotThrow(() => fixture.emitLoad());
   assert.doesNotThrow(() => queuedLoad());
   assert.equal(fixture.intervals.size, 0);
+});
+
+test("the SDK reference shows the exported types exactly as the source declares them", async () => {
+  const [source, reference] = await Promise.all(
+    ["../src/index.ts", "../docs/sdk.md"].map((path) => readFile(new URL(path, import.meta.url), "utf8")),
+  );
+  const end = source.indexOf("\ntype ParsedMessage");
+  assert.ok(end > 0);
+  assert.ok(reference.includes(source.slice(0, end)), "docs/sdk.md must repeat the exported types of src/index.ts");
 });
 
 test("both README CDN snippets pin this version with a matching SRI hash", async () => {
